@@ -24,6 +24,16 @@ export default function Products() {
   const [catsOpen, setCatsOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [scanAdd, setScanAdd] = useState(false)
+  const [found, setFound] = useState(null) // สินค้าที่สแกนเจอว่ามีอยู่แล้ว
+
+  // สแกนเพื่อเพิ่มสินค้า: ของใหม่ -> เปิดฟอร์มพร้อมบาร์โค้ด / มีแล้ว -> ถามว่าจะทำอะไรกับตัวเดิม
+  const onScanAdd = async (code) => {
+    setScanAdd(false)
+    const existing = await db.products.where('barcode').equals(code).first()
+    if (existing) setFound(existing)
+    else setEditing({ barcode: code })
+  }
 
   const doExport = async () => {
     setExporting(true)
@@ -59,6 +69,9 @@ export default function Products() {
         </button>
         <button className="btn-ghost" onClick={() => setCatsOpen(true)}>
           หมวดหมู่
+        </button>
+        <button className="btn-ghost" onClick={() => setScanAdd(true)}>
+          📷 สแกนเพิ่มสินค้า
         </button>
         <button className="btn-primary" onClick={() => setEditing({})}>
           + เพิ่มสินค้า
@@ -104,7 +117,45 @@ export default function Products() {
         {products && list.length === 0 && <p className="p-8 text-center text-slate-400">ไม่มีสินค้า</p>}
       </div>
 
-      {editing && <ProductForm product={editing} categories={categories || []} onClose={() => setEditing(null)} />}
+      {editing && (
+        <ProductForm
+          key={editing.id ?? `new-${editing.barcode ?? ''}`}
+          product={editing}
+          categories={categories || []}
+          onClose={() => setEditing(null)}
+          onOpenProduct={(p) => setEditing(p)}
+          onStock={(p) => {
+            setEditing(null)
+            setStockOf(p)
+          }}
+        />
+      )}
+      {scanAdd && <BarcodeScanner title="สแกนบาร์โค้ดสินค้าที่จะเพิ่ม" onDetected={onScanAdd} onClose={() => setScanAdd(false)} />}
+      {found && (
+        <Modal title="มีสินค้านี้อยู่แล้ว" onClose={() => setFound(null)}>
+          <ExistingProduct product={found} />
+          <div className="mt-4 grid gap-2">
+            <button
+              className="btn-primary"
+              onClick={() => {
+                setStockOf(found)
+                setFound(null)
+              }}
+            >
+              📦 เพิ่มสต็อก / รับของเข้า
+            </button>
+            <button
+              className="btn-ghost"
+              onClick={() => {
+                setEditing(found)
+                setFound(null)
+              }}
+            >
+              ✏️ แก้ไขข้อมูลสินค้า
+            </button>
+          </div>
+        </Modal>
+      )}
       {stockOf && <StockModal productId={stockOf.id} onClose={() => setStockOf(null)} />}
       {catsOpen && <CategoryModal categories={categories || []} onClose={() => setCatsOpen(false)} />}
       {importOpen && <ImportProducts onClose={() => setImportOpen(false)} />}
@@ -112,7 +163,23 @@ export default function Products() {
   )
 }
 
-function ProductForm({ product, categories, onClose }) {
+function ExistingProduct({ product: p }) {
+  return (
+    <div className="flex items-center gap-3 rounded-lg bg-slate-50 p-3">
+      <ProductThumb product={p} className="h-12 w-12" />
+      <div className="min-w-0 flex-1">
+        <div className="truncate font-medium">
+          {p.name} {!p.active && <span className="text-xs text-slate-500">(ซ่อนจากหน้าขาย)</span>}
+        </div>
+        <div className="text-xs text-slate-500">
+          บาร์โค้ด {p.barcode} · ราคา ฿{baht(p.price)} · สต็อก {p.stock}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function ProductForm({ product, categories, onClose, onOpenProduct, onStock }) {
   const suppliers = useLiveQuery(() => db.suppliers.orderBy('name').toArray(), [])
   const isNew = !product.id
   const [f, setF] = useState({
@@ -131,8 +198,20 @@ function ProductForm({ product, categories, onClose }) {
   const [scanning, setScanning] = useState(false)
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
 
+  // ตรวจบาร์โค้ดซ้ำทันทีที่สแกน/พิมพ์ ไม่ต้องรอกดบันทึก
+  const code = f.barcode.trim()
+  const duplicate = useLiveQuery(
+    async () => {
+      if (!code) return null
+      const p = await db.products.where('barcode').equals(code).first()
+      return p && p.id !== product.id ? p : null
+    },
+    [code, product.id],
+  )
+
   const save = async (e) => {
     e.preventDefault()
+    if (duplicate) return setError(`บาร์โค้ดนี้เป็นของ "${duplicate.name}" อยู่แล้ว`)
     if (!f.name.trim()) return setError('กรุณาใส่ชื่อสินค้า')
     const data = {
       name: f.name.trim(),
@@ -240,12 +319,34 @@ function ProductForm({ product, categories, onClose }) {
         </div>
         <Field label="บาร์โค้ด">
           <div className="flex gap-2">
-            <input className="input" value={f.barcode} onChange={set('barcode')} placeholder="สแกนหรือพิมพ์" />
+            <input
+              className={`input ${duplicate ? 'border-amber-500 ring-2 ring-amber-200' : ''}`}
+              value={f.barcode}
+              onChange={set('barcode')}
+              placeholder="สแกนหรือพิมพ์"
+            />
             <button type="button" className="btn-ghost shrink-0 px-3" onClick={() => setScanning(true)} aria-label="สแกนด้วยกล้อง">
               📷
             </button>
           </div>
         </Field>
+        {duplicate && (
+          <div className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm">
+            <div className="font-medium text-amber-800">⚠️ บาร์โค้ดนี้มีสินค้าอยู่แล้ว</div>
+            <ExistingProduct product={duplicate} />
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className="btn-primary px-3 py-1 text-sm" onClick={() => onStock(duplicate)}>
+                📦 เพิ่มสต็อกตัวนี้
+              </button>
+              <button type="button" className="btn-ghost px-3 py-1 text-sm" onClick={() => onOpenProduct(duplicate)}>
+                ✏️ เปิดแก้ไขตัวนี้
+              </button>
+              <button type="button" className="btn-ghost px-3 py-1 text-sm" onClick={() => setF({ ...f, barcode: '' })}>
+                ล้างบาร์โค้ด
+              </button>
+            </div>
+          </div>
+        )}
         {scanning && (
           <BarcodeScanner
             title="สแกนบาร์โค้ดสินค้า"
@@ -267,7 +368,9 @@ function ProductForm({ product, categories, onClose }) {
               ลบ
             </button>
           )}
-          <button className="btn-primary ml-auto">บันทึก</button>
+          <button className="btn-primary ml-auto" disabled={!!duplicate}>
+            บันทึก
+          </button>
         </div>
       </form>
     </Modal>
