@@ -1,0 +1,137 @@
+import { useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db } from '../db/db'
+import { baht, startOfDay } from '../lib/format'
+
+const DAY = 86400000
+const RANGES = [
+  { key: 1, label: 'วันนี้' },
+  { key: 7, label: '7 วัน' },
+  { key: 30, label: '30 วัน' },
+]
+
+export default function Reports() {
+  const [days, setDays] = useState(1)
+  const from = startOfDay() - (days - 1) * DAY
+
+  const data = useLiveQuery(async () => {
+    const orders = await db.orders.where('createdAt').aboveOrEqual(from).filter((o) => o.status === 'paid').toArray()
+    const items = await db.orderItems.where('orderId').anyOf(orders.map((o) => o.id)).toArray()
+    return { orders, items }
+  }, [from])
+
+  if (!data) return null
+  const { orders, items } = data
+
+  const sales = orders.reduce((s, o) => s + o.total, 0)
+  const discount = orders.reduce((s, o) => s + o.discount, 0)
+  const cost = items.reduce((s, i) => s + (i.cost || 0) * i.qty, 0)
+  const profit = sales - cost
+  const byMethod = orders.reduce((m, o) => ({ ...m, [o.method]: (m[o.method] || 0) + o.total }), {})
+
+  const top = Object.values(
+    items.reduce((m, i) => {
+      const k = i.productId
+      m[k] ??= { name: i.name, qty: 0, amount: 0 }
+      m[k].qty += i.qty
+      m[k].amount += i.qty * i.price
+      return m
+    }, {}),
+  )
+    .sort((a, b) => b.amount - a.amount)
+    .slice(0, 10)
+
+  // ยอดรายวัน หรือรายชั่วโมงถ้าดูแค่วันนี้
+  const buckets =
+    days === 1
+      ? Array.from({ length: 24 }, (_, h) => ({ label: `${h}`, from: from + h * 3600000, to: from + (h + 1) * 3600000 }))
+      : Array.from({ length: days }, (_, d) => {
+          const t = from + d * DAY
+          return { label: new Date(t).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }), from: t, to: t + DAY }
+        })
+  buckets.forEach((b) => (b.total = orders.filter((o) => o.createdAt >= b.from && o.createdAt < b.to).reduce((s, o) => s + o.total, 0)))
+  const max = Math.max(1, ...buckets.map((b) => b.total))
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-4 p-4">
+      <div className="flex items-center gap-2">
+        <h1 className="mr-auto text-xl font-semibold">สรุปยอดขาย</h1>
+        {RANGES.map((r) => (
+          <button key={r.key} className={days === r.key ? 'btn-primary px-3 py-1' : 'btn-ghost px-3 py-1'} onClick={() => setDays(r.key)}>
+            {r.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Stat label="ยอดขาย" value={`฿${baht(sales)}`} accent />
+        <Stat label="กำไรขั้นต้น" value={`฿${baht(profit)}`} sub={sales ? `${((profit / sales) * 100).toFixed(1)}%` : ''} />
+        <Stat label="จำนวนบิล" value={orders.length} sub={orders.length ? `เฉลี่ย ฿${baht(sales / orders.length)}` : ''} />
+        <Stat label="ส่วนลดรวม" value={`฿${baht(discount)}`} />
+      </div>
+
+      <div className="card p-4">
+        <h2 className="mb-3 font-semibold">{days === 1 ? 'ยอดขายรายชั่วโมง' : 'ยอดขายรายวัน'}</h2>
+        <div className="flex h-40 items-end gap-0.5">
+          {buckets.map((b, i) => (
+            <div key={i} className="group relative flex h-full flex-1 flex-col justify-end">
+              <div
+                className="rounded-t bg-emerald-500 transition group-hover:bg-emerald-700"
+                style={{ height: `${(b.total / max) * 100}%`, minHeight: b.total ? 2 : 0 }}
+              />
+              <div className="pointer-events-none absolute -top-6 left-1/2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-slate-800 px-1.5 text-xs text-white group-hover:block">
+                {b.label}: ฿{baht(b.total)}
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="mt-1 flex justify-between text-xs text-slate-400">
+          <span>{buckets[0].label}</span>
+          <span>{buckets[buckets.length - 1].label}</span>
+        </div>
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        <div className="card p-4">
+          <h2 className="mb-2 font-semibold">สินค้าขายดี</h2>
+          <ol className="divide-y divide-slate-100 text-sm">
+            {top.map((t, i) => (
+              <li key={i} className="flex gap-2 py-1.5">
+                <span className="w-5 text-slate-400">{i + 1}.</span>
+                <span className="flex-1 truncate">{t.name}</span>
+                <span className="text-slate-500">{t.qty} ชิ้น</span>
+                <span className="w-24 text-right font-medium">฿{baht(t.amount)}</span>
+              </li>
+            ))}
+            {!top.length && <li className="py-4 text-center text-slate-400">ยังไม่มีการขาย</li>}
+          </ol>
+        </div>
+        <div className="card p-4">
+          <h2 className="mb-2 font-semibold">ช่องทางชำระเงิน</h2>
+          {[
+            ['cash', 'เงินสด'],
+            ['promptpay', 'พร้อมเพย์'],
+          ].map(([k, label]) => (
+            <div key={k} className="mb-2">
+              <div className="flex justify-between text-sm">
+                <span>{label}</span>
+                <span className="font-medium">฿{baht(byMethod[k])}</span>
+              </div>
+              <div className="h-2 rounded bg-slate-100">
+                <div className="h-2 rounded bg-emerald-500" style={{ width: `${sales ? ((byMethod[k] || 0) / sales) * 100 : 0}%` }} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const Stat = ({ label, value, sub, accent }) => (
+  <div className="card p-4">
+    <div className="text-sm text-slate-500">{label}</div>
+    <div className={`text-2xl font-bold ${accent ? 'text-emerald-700' : ''}`}>{value}</div>
+    {sub && <div className="text-xs text-slate-400">{sub}</div>}
+  </div>
+)

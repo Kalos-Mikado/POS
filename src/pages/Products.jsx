@@ -1,0 +1,333 @@
+import { useMemo, useState } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { adjustStock, db } from '../db/db'
+import { baht, dateTime, toBahtInput, toSatang } from '../lib/format'
+import Modal from '../components/Modal'
+import ProductThumb, { shrinkImage } from '../components/ProductThumb'
+
+const REASON = { sale: 'ขาย', void: 'ยกเลิกบิล', restock: 'รับของเข้า', adjust: 'ปรับยอด', initial: 'ยอดเริ่มต้น' }
+
+export default function Products() {
+  const products = useLiveQuery(() => db.products.orderBy('name').toArray(), [])
+  const categories = useLiveQuery(() => db.categories.orderBy('name').toArray(), [])
+  const [query, setQuery] = useState('')
+  const [lowOnly, setLowOnly] = useState(false)
+  const [editing, setEditing] = useState(null) // product | {} สำหรับเพิ่มใหม่
+  const [stockOf, setStockOf] = useState(null)
+  const [catsOpen, setCatsOpen] = useState(false)
+
+  const catName = useMemo(() => Object.fromEntries((categories || []).map((c) => [c.id, c.name])), [categories])
+  const lowCount = (products || []).filter((p) => p.active && p.stock <= (p.lowStock || 0)).length
+  const list = (products || []).filter((p) => {
+    const q = query.trim().toLowerCase()
+    if (q && !p.name.toLowerCase().includes(q) && p.barcode !== q) return false
+    if (lowOnly && !(p.active && p.stock <= (p.lowStock || 0))) return false
+    return true
+  })
+
+  return (
+    <div className="mx-auto max-w-5xl space-y-3 p-4 pb-8">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto text-xl font-semibold">สินค้าและสต็อก</h1>
+        <button className="btn-ghost" onClick={() => setCatsOpen(true)}>
+          หมวดหมู่
+        </button>
+        <button className="btn-primary" onClick={() => setEditing({})}>
+          + เพิ่มสินค้า
+        </button>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <input className="input max-w-xs" placeholder="ค้นหาชื่อ / บาร์โค้ด" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <button className={lowOnly ? 'btn-danger' : 'btn-ghost'} onClick={() => setLowOnly(!lowOnly)}>
+          ⚠️ ใกล้หมด ({lowCount})
+        </button>
+      </div>
+
+      <div className="card divide-y divide-slate-100">
+        {list.map((p) => {
+          const low = p.stock <= (p.lowStock || 0)
+          return (
+            <div key={p.id} className={`flex items-center gap-3 p-3 ${p.active ? '' : 'opacity-50'}`}>
+              <ProductThumb product={p} className="h-12 w-12" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium">
+                  {p.name} {!p.active && <span className="text-xs text-slate-500">(ซ่อน)</span>}
+                </div>
+                <div className="text-xs text-slate-500">
+                  {catName[p.categoryId] || 'ไม่มีหมวด'} · ทุน ฿{baht(p.cost)} {p.barcode && `· ${p.barcode}`}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="font-semibold">฿{baht(p.price)}</div>
+                <button
+                  className={`text-sm underline-offset-2 hover:underline ${low ? 'font-semibold text-rose-600' : 'text-slate-500'}`}
+                  onClick={() => setStockOf(p)}
+                >
+                  สต็อก {p.stock}
+                </button>
+              </div>
+              <button className="btn-ghost px-3" onClick={() => setEditing(p)}>
+                แก้ไข
+              </button>
+            </div>
+          )
+        })}
+        {products && list.length === 0 && <p className="p-8 text-center text-slate-400">ไม่มีสินค้า</p>}
+      </div>
+
+      {editing && <ProductForm product={editing} categories={categories || []} onClose={() => setEditing(null)} />}
+      {stockOf && <StockModal productId={stockOf.id} onClose={() => setStockOf(null)} />}
+      {catsOpen && <CategoryModal categories={categories || []} onClose={() => setCatsOpen(false)} />}
+    </div>
+  )
+}
+
+function ProductForm({ product, categories, onClose }) {
+  const isNew = !product.id
+  const [f, setF] = useState({
+    name: product.name || '',
+    categoryId: product.categoryId ?? '',
+    price: toBahtInput(product.price),
+    cost: toBahtInput(product.cost),
+    stock: isNew ? '' : String(product.stock),
+    lowStock: String(product.lowStock ?? 5),
+    barcode: product.barcode || '',
+    active: product.active ?? 1,
+    image: product.image,
+  })
+  const [error, setError] = useState('')
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
+
+  const save = async (e) => {
+    e.preventDefault()
+    if (!f.name.trim()) return setError('กรุณาใส่ชื่อสินค้า')
+    const data = {
+      name: f.name.trim(),
+      categoryId: f.categoryId === '' ? null : Number(f.categoryId),
+      price: toSatang(f.price),
+      cost: toSatang(f.cost),
+      lowStock: parseInt(f.lowStock) || 0,
+      barcode: f.barcode.trim() || undefined, // undefined = ไม่ใส่ใน unique index
+      active: f.active ? 1 : 0,
+      image: f.image,
+    }
+    try {
+      if (isNew) {
+        const stock = parseInt(f.stock) || 0
+        await db.transaction('rw', db.products, db.stockMovements, async () => {
+          const id = await db.products.add({ ...data, stock })
+          if (stock) await db.stockMovements.add({ productId: id, createdAt: Date.now(), qty: stock, reason: 'initial' })
+        })
+      } else {
+        // put แทน update เพื่อให้ลบ barcode/image ออกได้จริง
+        await db.products.put({ ...product, ...data })
+      }
+      onClose()
+    } catch (err) {
+      setError(err.name === 'ConstraintError' ? 'บาร์โค้ดนี้มีสินค้าอื่นใช้แล้ว' : err.message)
+    }
+  }
+
+  const remove = async () => {
+    const sold = await db.orderItems.where({ productId: product.id }).count()
+    if (sold > 0) {
+      if (confirm('สินค้านี้มีประวัติการขาย จะซ่อนแทนการลบ เพื่อให้รายงานยังถูกต้อง ตกลงไหม?')) {
+        await db.products.update(product.id, { active: 0 })
+        onClose()
+      }
+    } else if (confirm(`ลบ "${product.name}" ถาวร?`)) {
+      await db.products.delete(product.id)
+      onClose()
+    }
+  }
+
+  return (
+    <Modal title={isNew ? 'เพิ่มสินค้า' : 'แก้ไขสินค้า'} onClose={onClose}>
+      <form className="space-y-3" onSubmit={save}>
+        <div className="flex items-center gap-3">
+          <ProductThumb product={{ name: f.name || '?', image: f.image }} />
+          <label className="btn-ghost cursor-pointer text-sm">
+            เลือกรูป
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={async (e) => e.target.files[0] && setF({ ...f, image: await shrinkImage(e.target.files[0]) })}
+            />
+          </label>
+          {f.image && (
+            <button type="button" className="text-sm text-rose-600" onClick={() => setF({ ...f, image: undefined })}>
+              ลบรูป
+            </button>
+          )}
+        </div>
+        <Field label="ชื่อสินค้า *">
+          <input className="input" value={f.name} onChange={set('name')} autoFocus />
+        </Field>
+        <Field label="หมวดหมู่">
+          <select className="input" value={f.categoryId} onChange={set('categoryId')}>
+            <option value="">— ไม่มี —</option>
+            {categories.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="ราคาขาย (บาท)">
+            <input className="input" inputMode="decimal" value={f.price} onChange={set('price')} />
+          </Field>
+          <Field label="ต้นทุน (บาท)">
+            <input className="input" inputMode="decimal" value={f.cost} onChange={set('cost')} />
+          </Field>
+          {isNew ? (
+            <Field label="สต็อกเริ่มต้น">
+              <input className="input" inputMode="numeric" value={f.stock} onChange={set('stock')} />
+            </Field>
+          ) : (
+            <Field label="สต็อก">
+              <div className="input bg-slate-50 text-slate-500">{product.stock} (ปรับที่ปุ่มสต็อก)</div>
+            </Field>
+          )}
+          <Field label="เตือนเมื่อเหลือ ≤">
+            <input className="input" inputMode="numeric" value={f.lowStock} onChange={set('lowStock')} />
+          </Field>
+        </div>
+        <Field label="บาร์โค้ด">
+          <input className="input" value={f.barcode} onChange={set('barcode')} placeholder="สแกนหรือพิมพ์" />
+        </Field>
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={!!f.active} onChange={(e) => setF({ ...f, active: e.target.checked ? 1 : 0 })} />
+          แสดงในหน้าขาย
+        </label>
+        {error && <p className="rounded-lg bg-rose-50 p-2 text-sm text-rose-700">{error}</p>}
+        <div className="flex gap-2 pt-2">
+          {!isNew && (
+            <button type="button" className="btn-ghost text-rose-600" onClick={remove}>
+              ลบ
+            </button>
+          )}
+          <button className="btn-primary ml-auto">บันทึก</button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+const Field = ({ label, children }) => (
+  <div>
+    <span className="label">{label}</span>
+    {children}
+  </div>
+)
+
+function StockModal({ productId, onClose }) {
+  const product = useLiveQuery(() => db.products.get(productId), [productId])
+  const moves = useLiveQuery(
+    () => db.stockMovements.where({ productId }).reverse().sortBy('createdAt').then((m) => m.slice(0, 30)),
+    [productId],
+  )
+  const [mode, setMode] = useState('restock')
+  const [qty, setQty] = useState('')
+  if (!product) return null
+
+  const apply = async () => {
+    const n = parseInt(qty)
+    if (!Number.isFinite(n)) return
+    if (mode === 'restock') await adjustStock(productId, n, 'restock')
+    else await adjustStock(productId, n - product.stock, 'adjust') // นับจริงได้ n ชิ้น
+    setQty('')
+  }
+
+  return (
+    <Modal title={`สต็อก: ${product.name}`} onClose={onClose}>
+      <div className="mb-4 text-center">
+        <div className="text-sm text-slate-500">คงเหลือ</div>
+        <div className="text-4xl font-bold">{product.stock}</div>
+      </div>
+      <div className="mb-2 grid grid-cols-2 gap-2">
+        <button className={mode === 'restock' ? 'btn-primary' : 'btn-ghost'} onClick={() => setMode('restock')}>
+          รับของเข้า (+)
+        </button>
+        <button className={mode === 'count' ? 'btn-primary' : 'btn-ghost'} onClick={() => setMode('count')}>
+          นับสต็อกจริง
+        </button>
+      </div>
+      <div className="flex gap-2">
+        <input
+          className="input"
+          inputMode="numeric"
+          placeholder={mode === 'restock' ? 'จำนวนที่รับเข้า' : 'จำนวนที่นับได้'}
+          value={qty}
+          onChange={(e) => setQty(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && apply()}
+        />
+        <button className="btn-primary" onClick={apply}>
+          บันทึก
+        </button>
+      </div>
+      <h3 className="mb-1 mt-5 text-sm font-semibold text-slate-600">ความเคลื่อนไหวล่าสุด</h3>
+      <ul className="divide-y divide-slate-100 text-sm">
+        {moves?.map((m) => (
+          <li key={m.id} className="flex justify-between py-1.5">
+            <span>
+              {REASON[m.reason] || m.reason}
+              {m.orderId && <span className="text-slate-400"> · บิล #{m.orderId}</span>}
+              <div className="text-xs text-slate-400">{dateTime(m.createdAt)}</div>
+            </span>
+            <span className={m.qty < 0 ? 'text-rose-600' : 'text-emerald-700'}>
+              {m.qty > 0 ? '+' : ''}
+              {m.qty}
+            </span>
+          </li>
+        ))}
+        {moves?.length === 0 && <li className="py-3 text-center text-slate-400">ยังไม่มีรายการ</li>}
+      </ul>
+    </Modal>
+  )
+}
+
+function CategoryModal({ categories, onClose }) {
+  const [name, setName] = useState('')
+  const add = async () => {
+    if (!name.trim()) return
+    await db.categories.add({ name: name.trim() })
+    setName('')
+  }
+  const rename = async (c) => {
+    const n = prompt('ชื่อหมวดหมู่ใหม่', c.name)
+    if (n?.trim()) await db.categories.update(c.id, { name: n.trim() })
+  }
+  const remove = async (c) => {
+    if (!confirm(`ลบหมวด "${c.name}"? สินค้าในหมวดนี้จะกลายเป็น "ไม่มีหมวด"`)) return
+    await db.transaction('rw', db.categories, db.products, async () => {
+      await db.products.where({ categoryId: c.id }).modify({ categoryId: null })
+      await db.categories.delete(c.id)
+    })
+  }
+  return (
+    <Modal title="หมวดหมู่" onClose={onClose}>
+      <div className="mb-3 flex gap-2">
+        <input className="input" placeholder="ชื่อหมวดใหม่" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+        <button className="btn-primary" onClick={add}>
+          เพิ่ม
+        </button>
+      </div>
+      <ul className="divide-y divide-slate-100">
+        {categories.map((c) => (
+          <li key={c.id} className="flex items-center gap-2 py-2">
+            <span className="flex-1">{c.name}</span>
+            <button className="text-sm text-slate-500" onClick={() => rename(c)}>
+              แก้ชื่อ
+            </button>
+            <button className="text-sm text-rose-600" onClick={() => remove(c)}>
+              ลบ
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Modal>
+  )
+}
