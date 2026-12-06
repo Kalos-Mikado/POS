@@ -8,6 +8,7 @@ import Settings from './pages/Settings'
 import Customers from './pages/Customers'
 import Purchases from './pages/Purchases'
 import LockScreen from './components/LockScreen'
+import Modal from './components/Modal'
 import { setCurrentStaff, useStaff } from './hooks/useStaff'
 
 const NAV = [
@@ -45,6 +46,7 @@ export default function App() {
   const online = useOnline()
   const staff = useStaff()
   const { pathname } = useLocation()
+  const [confirmLogout, setConfirmLogout] = useState(false)
 
   if (staff.enabled && staff.loading) return null
   if (staff.enabled && !staff.current) return <LockScreen />
@@ -67,12 +69,34 @@ export default function App() {
           </NavLink>
         ))}
         {staff.enabled && (
-          <button className={`${itemClass(false)} md:mt-auto`} onClick={() => setCurrentStaff(null)} title="ล็อกหน้าจอ / เปลี่ยนผู้ใช้">
+          <button className={`${itemClass(false)} md:mt-auto`} onClick={() => setConfirmLogout(true)} title="ออกจากระบบ / เปลี่ยนผู้ใช้">
             <span className="text-xl">🔒</span>
             <span className="max-w-16 truncate">{staff.current.name}</span>
           </button>
         )}
       </nav>
+      {confirmLogout && (
+        <Modal title="ออกจากระบบ?" onClose={() => setConfirmLogout(false)}>
+          <p className="mb-1">
+            ต้องการออกจากระบบของ <b>{staff.current.name}</b> ใช่ไหม?
+          </p>
+          <p className="mb-4 text-sm text-slate-500">ต้องใส่ PIN อีกครั้งเพื่อเข้าใช้งาน · สินค้าในตะกร้าที่ยังไม่ชำระจะหายไป ถ้าจะเก็บไว้ให้กด "พักบิล" ก่อน</p>
+          <div className="flex gap-2">
+            <button className="btn-ghost flex-1" onClick={() => setConfirmLogout(false)} autoFocus>
+              ยกเลิก
+            </button>
+            <button
+              className="btn-danger flex-1"
+              onClick={() => {
+                setConfirmLogout(false)
+                setCurrentStaff(null)
+              }}
+            >
+              🔒 ออกจากระบบ
+            </button>
+          </div>
+        </Modal>
+      )}
       <main className="relative min-h-0 flex-1 overflow-auto">
         {!online && (
           <div className="sticky top-0 z-10 bg-amber-100 px-4 py-1 text-center text-sm text-amber-800">
