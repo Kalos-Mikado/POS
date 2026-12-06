@@ -5,6 +5,9 @@ import { isValidPromptPayId } from '../lib/promptpay'
 import { dateTime } from '../lib/format'
 import PromptPayQR from '../components/PromptPayQR'
 import StaffSettings from '../components/StaffSettings'
+import CloudSettings, { useCloud } from '../cloud/CloudSettings'
+import { initIds } from '../cloud/ids'
+import { ALL_TABLES, db } from '../db/db'
 
 export default function Settings() {
   const [s, update] = useSettings()
@@ -12,6 +15,7 @@ export default function Settings() {
   const [usage, setUsage] = useState(null)
   const [msg, setMsg] = useState('')
   const fileRef = useRef(null)
+  const cloud = useCloud()
 
   useEffect(() => {
     navigator.storage?.persisted?.().then(setPersisted)
@@ -29,9 +33,14 @@ export default function Settings() {
     const file = e.target.files[0]
     e.target.value = ''
     if (!file) return
-    if (!confirm('การกู้คืนจะแทนที่ข้อมูลทั้งหมดในเครื่องนี้ด้วยข้อมูลจากไฟล์ ดำเนินการต่อ?')) return
+    const warn =
+      cloud.mode === 'cloud'
+        ? 'การกู้คืนจะแทนที่ข้อมูลทั้งหมดของร้าน (ทุกเครื่อง) ด้วยข้อมูลจากไฟล์ ดำเนินการต่อ?'
+        : 'การกู้คืนจะแทนที่ข้อมูลทั้งหมดในเครื่องนี้ด้วยข้อมูลจากไฟล์ ดำเนินการต่อ?'
+    if (!confirm(warn)) return
     try {
       await importBackup(file)
+      await initIds(db, ALL_TABLES)
       setMsg('✅ กู้คืนข้อมูลเรียบร้อย')
     } catch (err) {
       setMsg(`❌ ${err.message}`)
@@ -125,12 +134,16 @@ export default function Settings() {
         </p>
       </section>
 
+      <CloudSettings />
+
       <StaffSettings />
 
       <section className="card space-y-3 p-4">
         <h2 className="font-semibold">สำรองและกู้คืนข้อมูล</h2>
         <p className="text-sm text-slate-600">
-          ข้อมูลทั้งหมดอยู่ในเบราว์เซอร์ของเครื่องนี้เท่านั้น ถ้าล้างข้อมูลเบราว์เซอร์หรือเครื่องเสีย ข้อมูลจะหาย ควรสำรองเป็นไฟล์อย่างน้อยวันละครั้ง
+          {cloud.mode === 'cloud'
+            ? 'ข้อมูลร้านเก็บบนคลาวด์และในทุกเครื่องแล้ว แต่ควรสำรองเป็นไฟล์ไว้เป็นระยะ เผื่อมีการลบผิดพลาด'
+            : 'ข้อมูลทั้งหมดอยู่ในเบราว์เซอร์ของเครื่องนี้เท่านั้น ถ้าล้างข้อมูลเบราว์เซอร์หรือเครื่องเสีย ข้อมูลจะหาย ควรสำรองเป็นไฟล์อย่างน้อยวันละครั้ง'}
         </p>
         <div className={`rounded-lg p-2 text-sm ${daysSinceBackup == null || daysSinceBackup >= 1 ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>
           สำรองล่าสุด: {s.lastBackupAt ? `${dateTime(s.lastBackupAt)}` : 'ยังไม่เคยสำรอง'}

@@ -1,3 +1,4 @@
+import { shortId } from '../cloud/ids'
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link } from 'react-router-dom'
@@ -10,7 +11,7 @@ import ImportProducts from '../components/ImportProducts'
 import { exportProducts } from '../lib/excel'
 
 const REASON = {
-  sale: 'ขาย', void: 'ยกเลิกบิล', restock: 'รับของเข้า', adjust: 'ปรับยอด', initial: 'ยอดเริ่มต้น', import: 'นำเข้าจากไฟล์',
+  sale: 'ขาย', void: 'ยกเลิกบิล', restock: 'รับของเข้า', adjust: 'ปรับยอด', initial: 'ยอดเริ่มต้น', import: 'นำเข้าจากไฟล์', opening: 'ยอดยกมา',
   purchase: 'ซื้อเข้า', 'purchase-void': 'ยกเลิกใบรับของ',
 }
 
@@ -233,7 +234,10 @@ function ProductForm({ product, categories, onClose, onOpenProduct, onStock }) {
         })
       } else {
         // put แทน update เพื่อให้ลบ barcode/image ออกได้จริง
-        await db.products.put({ ...product, ...data })
+        await db.transaction('rw', db.products, async () => {
+          const cur = (await db.products.get(product.id)) || product
+          await db.products.put({ ...cur, ...data })
+        })
       }
       onClose()
     } catch (err) {
@@ -435,7 +439,7 @@ function StockModal({ productId, onClose }) {
           <li key={m.id} className="flex justify-between py-1.5">
             <span>
               {REASON[m.reason] || m.reason}
-              {m.orderId && <span className="text-slate-400"> · บิล #{m.orderId}</span>}
+              {m.orderId && <span className="text-slate-400"> · บิล #{shortId(m.orderId)}</span>}
               <div className="text-xs text-slate-400">{dateTime(m.createdAt)}</div>
             </span>
             <span className={m.qty < 0 ? 'text-rose-600' : 'text-emerald-700'}>

@@ -1,3 +1,4 @@
+import { shortId } from '../cloud/ids'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, voidOrder } from '../db/db'
@@ -43,7 +44,7 @@ export default function Orders() {
           <button key={o.id} className="flex w-full items-center gap-3 p-3 text-left hover:bg-slate-50" onClick={() => setOpenId(o.id)}>
             <div className="flex-1">
               <div className="font-medium">
-                #{String(o.id).padStart(6, '0')}{' '}
+                #{shortId(o.id)}{' '}
                 {o.status === 'void' && <span className="rounded bg-rose-100 px-1.5 text-xs text-rose-700">ยกเลิก</span>}
               </div>
               <div className="text-xs text-slate-500">

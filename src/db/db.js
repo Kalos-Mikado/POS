@@ -1,4 +1,6 @@
 import Dexie from 'dexie'
+import { isCloud } from '../cloud/state'
+import { nextId } from '../cloud/ids'
 
 // เงินทั้งหมดเก็บเป็น "สตางค์" (จำนวนเต็ม) เพื่อเลี่ยงปัญหาทศนิยมของ float
 export const db = new Dexie('pos-db')
@@ -24,11 +26,138 @@ db.version(2).stores({
   purchases: '++id, createdAt, supplierId, status',
 })
 
-/** ตารางทั้งหมด (ใช้ในการสำรอง/กู้คืนข้อมูล) */
+// v3: คิวรอส่งขึ้นคลาวด์ (เก็บแค่ "ตาราง:id" ที่เปลี่ยน ตอนส่งค่อยอ่านค่าล่าสุด)
+db.version(3).stores({
+  outbox: '&key',
+})
+
+/** ตารางทั้งหมด (ใช้ในการสำรอง/กู้คืนข้อมูล และซิงก์คลาวด์) */
 export const ALL_TABLES = [
   'categories', 'products', 'orders', 'orderItems', 'stockMovements',
   'heldBills', 'staff', 'customers', 'pointTx', 'suppliers', 'purchases',
 ]
+const SYNCED = new Set(ALL_TABLES)
+
+// id ใหม่ทุกแถวมาจาก nextId() → ไม่ชนกับ id ที่เครื่องอื่นสร้าง
+for (const t of ALL_TABLES) {
+  db.table(t).hook('creating', function (primKey, obj) {
+    if (primKey == null && obj.id == null) return nextId()
+  })
+}
+
+// ฟังการเปลี่ยนแปลงในเครื่อง (ตัวซิงก์ใช้เพื่อส่งขึ้นคลาวด์เร็วๆ)
+const localChangeListeners = new Set()
+export const onLocalChange = (cb) => (localChangeListeners.add(cb), () => localChangeListeners.delete(cb))
+let outboxSeq = 0
+const newSeq = () => `${Date.now()}.${++outboxSeq}.${Math.random().toString(36).slice(2, 6)}`
+
+/**
+ * middleware: ทุกครั้งที่ตารางข้อมูลถูกแก้ (ตอนเชื่อมคลาวด์อยู่) จะบันทึก "ตาราง:id" ลง outbox
+ * ใน transaction เดียวกัน → ไม่มีทางที่ข้อมูลเปลี่ยนแล้วลืมส่ง แม้ปิดแอปทันที
+ * ข้อมูลที่ดึงมาจากคลาวด์ (transaction ที่ติดธง __remote) จะไม่ถูกส่งกลับขึ้นไปซ้ำ
+ */
+db.use({
+  stack: 'dbcore',
+  name: 'cloud-outbox',
+  create(down) {
+    return {
+      ...down,
+      transaction(stores, mode, options) {
+        if (mode === 'readwrite' && !stores.includes('outbox') && stores.some((s) => SYNCED.has(s))) {
+          stores = [...stores, 'outbox']
+        }
+        return down.transaction(stores, mode, options)
+      },
+      table(name) {
+        const t = down.table(name)
+        if (!SYNCED.has(name)) return t
+        const pk = t.schema.primaryKey
+        return {
+          ...t,
+          async mutate(req) {
+            if (!isCloud() || Dexie.currentTransaction?.__remote) return t.mutate(req)
+            let keys
+            if (req.type === 'deleteRange') {
+              const r = await t.query({ trans: req.trans, query: { index: pk, range: req.range }, values: false })
+              keys = r.result
+            }
+            const res = await t.mutate(req)
+            if (req.type === 'delete') keys = req.keys
+            else if (req.type !== 'deleteRange') {
+              const ks = res.results || req.keys || (req.values || []).map((v) => pk.extractKey?.(v))
+              keys = ks.filter((k, i) => k != null && !res.failures?.[i])
+            }
+            if (keys?.length) {
+              await down.table('outbox').mutate({
+                type: 'put',
+                trans: req.trans,
+                values: keys.map((id) => ({ key: `${name}:${id}`, tbl: name, id, seq: newSeq() })),
+              })
+              queueMicrotask(() => localChangeListeners.forEach((l) => l()))
+            }
+            return res
+          },
+        }
+      },
+    }
+  },
+})
+
+/** ใส่ "ตาราง:id" ลง outbox เอง (ใช้กับค่าตั้งค่าร้านที่อยู่นอก IndexedDB) */
+export async function enqueue(tbl, id) {
+  if (!isCloud()) return
+  await db.outbox.put({ key: `${tbl}:${id}`, tbl, id, seq: newSeq() })
+  localChangeListeners.forEach((l) => l())
+}
+
+/** ทำงานกับข้อมูลที่มาจากคลาวด์ โดยไม่ส่งกลับขึ้นไปอีก */
+export function remoteTransaction(tables, fn) {
+  return db.transaction('rw', [...tables, 'outbox'], (tx) => {
+    tx.__remote = true
+    return fn(tx)
+  })
+}
+
+/**
+ * สต็อกและแต้มคำนวณจาก "ความเคลื่อนไหว" (ผลรวม) เพื่อให้หลายเครื่องขายพร้อมกันแล้วยอดยังถูก
+ * ก่อนเริ่มซิงก์ครั้งแรก เติมรายการ "ยอดยกมา" ให้ผลรวมเท่ากับยอดปัจจุบัน
+ */
+export async function rebalanceLocal() {
+  await db.transaction('rw', db.products, db.stockMovements, db.customers, db.pointTx, async () => {
+    const now = Date.now()
+    const stockSum = new Map()
+    await db.stockMovements.each((m) => stockSum.set(m.productId, (stockSum.get(m.productId) || 0) + (m.qty || 0)))
+    for (const p of await db.products.toArray()) {
+      const diff = (p.stock || 0) - (stockSum.get(p.id) || 0)
+      if (diff) await db.stockMovements.add({ productId: p.id, createdAt: now, qty: diff, reason: 'opening' })
+    }
+    const ptSum = new Map()
+    await db.pointTx.each((t) => ptSum.set(t.customerId, (ptSum.get(t.customerId) || 0) + (t.qty || 0)))
+    for (const c of await db.customers.toArray()) {
+      const diff = (c.points || 0) - (ptSum.get(c.id) || 0)
+      if (diff) await db.pointTx.add({ customerId: c.id, createdAt: now, qty: diff, reason: 'opening' })
+    }
+  })
+}
+
+/** คำนวณสต็อก/แต้มใหม่จากความเคลื่อนไหว (เรียกใน transaction ของตัวซิงก์) */
+export async function recompute(productIds, customerIds) {
+  for (const id of productIds) {
+    const p = await db.products.get(id)
+    if (!p) continue
+    let sum = 0
+    await db.stockMovements.where('productId').equals(id).each((m) => (sum += m.qty || 0))
+    if (sum !== p.stock) await db.products.update(id, { stock: sum })
+  }
+  for (const id of customerIds) {
+    const c = await db.customers.get(id)
+    if (!c) continue
+    let sum = 0
+    await db.pointTx.where('customerId').equals(id).each((t) => (sum += t.qty || 0))
+    if (sum !== c.points) await db.customers.update(id, { points: sum })
+  }
+}
+
 
 export class StockError extends Error {}
 

@@ -35,10 +35,26 @@ export function getSettings() {
   return cache
 }
 
-export function setSettings(patch) {
+// ค่าที่เป็นของเครื่องนี้เท่านั้น (ไม่ซิงก์ไปเครื่องอื่น)
+export const DEVICE_ONLY_SETTINGS = ['paperWidth', 'lastBackupAt']
+
+const writeListeners = new Set()
+/** แจ้งเมื่อค่าตั้งค่าถูกแก้ในเครื่องนี้ (ตัวซิงก์ใช้ส่งขึ้นคลาวด์) */
+export const onSettingsWrite = (cb) => (writeListeners.add(cb), () => writeListeners.delete(cb))
+
+/** opts.remote = ค่ามาจากคลาวด์ ไม่ต้องส่งกลับ */
+export function setSettings(patch, opts = {}) {
   cache = { ...cache, ...patch }
   localStorage.setItem(KEY, JSON.stringify(cache))
   listeners.forEach((l) => l())
+  if (!opts.remote) writeListeners.forEach((l) => l(patch))
+}
+
+/** ค่าตั้งค่าที่ใช้ร่วมกันทั้งร้าน */
+export function sharedSettings() {
+  const out = { ...cache }
+  for (const k of DEVICE_ONLY_SETTINGS) delete out[k]
+  return out
 }
 
 // ซิงก์เมื่อเปิดหลายแท็บ

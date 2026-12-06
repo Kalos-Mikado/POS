@@ -18,6 +18,7 @@
 - ลูกค้าสมาชิกและแต้มสะสม (ตั้งอัตราสะสม/แลกได้)
 - ซื้อของเข้า ซัพพลายเออร์ ต้นทุนเฉลี่ยถ่วงน้ำหนัก และแนะนำสั่งซื้อจากยอดขายจริง
 - สำรอง / กู้คืนข้อมูลเป็นไฟล์ JSON
+- ใช้หลายเครื่อง: ซิงก์คลาวด์ด้วย "รหัสร้าน + รหัสผ่านร้าน" (Supabase) ขายออฟไลน์ได้ แล้วส่งขึ้นเมื่อกลับมาออนไลน์
 
 ## เทคโนโลยี
 React · Vite · Tailwind CSS · IndexedDB (Dexie) · Local Storage · vite-plugin-pwa
@@ -25,7 +26,18 @@ React · Vite · Tailwind CSS · IndexedDB (Dexie) · Local Storage · vite-plug
 - **IndexedDB:** สินค้า, หมวดหมู่, บิล, รายการในบิล, ความเคลื่อนไหวสต็อก
 - **Local Storage:** ค่าตั้งค่าร้าน
 
-ข้อมูลทั้งหมดอยู่ในเครื่องผู้ใช้เท่านั้น ไม่มีเซิร์ฟเวอร์ ควรสำรองข้อมูลสม่ำเสมอ
+โหมดเครื่องเดียว: ข้อมูลอยู่ในเครื่องผู้ใช้เท่านั้น ควรสำรองข้อมูลสม่ำเสมอ
+
+## ซิงก์คลาวด์ (ไม่บังคับ)
+1. สร้างโปรเจกต์ที่ https://supabase.com
+2. Authentication → Sign In / Providers → Email: ปิด **Confirm email**
+3. SQL Editor → วางไฟล์ `supabase/schema.sql` ทั้งหมด → Run
+4. ใส่ค่าใน `.env.local` และใน Vercel (Environment Variables)
+   ```
+   VITE_SUPABASE_URL=https://xxxx.supabase.co
+   VITE_SUPABASE_ANON_KEY=...
+   ```
+ถ้าไม่ตั้งค่า แอปจะทำงานแบบเครื่องเดียวเหมือนเดิม
 
 ## พัฒนา
 ```bash

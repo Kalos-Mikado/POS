@@ -1,3 +1,4 @@
+import { shortId } from '../cloud/ids'
 import { db } from '../db/db'
 import { toDateInput } from './format'
 
@@ -263,7 +264,7 @@ export async function exportSalesReport(from, to, label) {
   const orderById = new Map(orders.map((o) => [o.id, o]))
   const paid = orders.filter((o) => o.status === 'paid')
   const paidIds = new Set(paid.map((o) => o.id))
-  const billNo = (id) => `#${String(id).padStart(6, '0')}`
+  const billNo = (id) => `#${shortId(id)}`
 
   // ชีต 1: สรุปรายวัน
   const days = new Map()

@@ -1,3 +1,4 @@
+import { shortId } from '../cloud/ids'
 import { createPortal } from 'react-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db'
@@ -18,7 +19,7 @@ function ReceiptBody({ order, items, s }) {
       </div>
       <div className="my-1 border-t border-dashed border-black" />
       <div className="flex justify-between">
-        <span>บิล #{String(order.id).padStart(6, '0')}</span>
+        <span>บิล #{shortId(order.id)}</span>
         <span>{dateTime(order.createdAt)}</span>
       </div>
       {order.staffName && <div>พนักงาน: {order.staffName}</div>}

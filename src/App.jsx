@@ -10,6 +10,10 @@ import Purchases from './pages/Purchases'
 import LockScreen from './components/LockScreen'
 import Modal from './components/Modal'
 import { setCurrentStaff, useStaff } from './hooks/useStaff'
+import { seedIfEmpty } from './db/db'
+import { ReLogin, Welcome } from './cloud/CloudForms'
+import { SyncBadge, useCloud } from './cloud/CloudSettings'
+import { leaveShop, useSyncStatus } from './cloud/sync'
 
 const NAV = [
   { to: '/', label: 'ขาย', icon: '🛒' },
@@ -47,7 +51,16 @@ export default function App() {
   const staff = useStaff()
   const { pathname } = useLocation()
   const [confirmLogout, setConfirmLogout] = useState(false)
+  const cloud = useCloud()
+  const sync = useSyncStatus()
 
+  if (!cloud.mode) return <Welcome onLocal={() => seedIfEmpty()} />
+  if (cloud.mode === 'cloud' && sync.state === 'auth')
+    return (
+      <ReLogin
+        onLeave={() => confirm('ออกจากร้านและลบข้อมูลร้านออกจากเครื่องนี้? (ข้อมูลบนคลาวด์ยังอยู่)') && leaveShop({ keepData: false })}
+      />
+    )
   if (staff.enabled && staff.loading) return null
   if (staff.enabled && !staff.current) return <LockScreen />
 
@@ -68,8 +81,14 @@ export default function App() {
             {n.label}
           </NavLink>
         ))}
+        {cloud.mode === 'cloud' && (
+          <div className={`${itemClass(false)} ${staff.enabled ? '' : 'md:mt-auto'} hidden md:flex`} title="สถานะซิงก์คลาวด์">
+            <SyncBadge />
+            <span className="max-w-16 truncate">{cloud.shopCode}</span>
+          </div>
+        )}
         {staff.enabled && (
-          <button className={`${itemClass(false)} md:mt-auto`} onClick={() => setConfirmLogout(true)} title="ออกจากระบบ / เปลี่ยนผู้ใช้">
+          <button className={`${itemClass(false)} ${cloud.mode === 'cloud' ? '' : 'md:mt-auto'}`} onClick={() => setConfirmLogout(true)} title="ออกจากระบบ / เปลี่ยนผู้ใช้">
             <span className="text-xl">🔒</span>
             <span className="max-w-16 truncate">{staff.current.name}</span>
           </button>
@@ -100,7 +119,9 @@ export default function App() {
       <main className="relative min-h-0 flex-1 overflow-auto">
         {!online && (
           <div className="sticky top-0 z-10 bg-amber-100 px-4 py-1 text-center text-sm text-amber-800">
-            ออฟไลน์อยู่ ใช้งานได้ตามปกติ ข้อมูลเก็บในเครื่องนี้
+            {cloud.mode === 'cloud'
+              ? 'ออฟไลน์อยู่ ขายได้ตามปกติ ข้อมูลจะส่งขึ้นคลาวด์เมื่อกลับมาออนไลน์'
+              : 'ออฟไลน์อยู่ ใช้งานได้ตามปกติ ข้อมูลเก็บในเครื่องนี้'}
           </div>
         )}
         {!staff.canVisit(pathname) ? (

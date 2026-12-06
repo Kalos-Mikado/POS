@@ -1,3 +1,4 @@
+import { shortId } from '../cloud/ids'
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { adjustPoints, db } from '../db/db'
@@ -13,7 +14,7 @@ const SORTS = {
   spent: { label: 'ซื้อมากสุด', fn: (a, b) => (b.totalSpent || 0) - (a.totalSpent || 0) },
   points: { label: 'แต้มมากสุด', fn: (a, b) => b.points - a.points },
 }
-const REASON = { earn: 'ได้จากการซื้อ', redeem: 'ใช้เป็นส่วนลด', void: 'ยกเลิกบิล', adjust: 'ปรับโดยเจ้าของ' }
+const REASON = { earn: 'ได้จากการซื้อ', redeem: 'ใช้เป็นส่วนลด', void: 'ยกเลิกบิล', adjust: 'ปรับโดยเจ้าของ', opening: 'ยอดยกมา' }
 
 export default function Customers() {
   const [settings] = useSettings()
@@ -196,7 +197,7 @@ function CustomerDetail({ id, onClose }) {
                 <li key={o.id}>
                   <button className="flex w-full justify-between py-2 text-left hover:bg-slate-50" onClick={() => setReceipt(o.id)}>
                     <span>
-                      #{String(o.id).padStart(6, '0')} {o.status === 'void' && <span className="text-rose-600">(ยกเลิก)</span>}
+                      #{shortId(o.id)} {o.status === 'void' && <span className="text-rose-600">(ยกเลิก)</span>}
                       <div className="text-xs text-slate-400">{dateTime(o.createdAt)}</div>
                     </span>
                     <span className="font-medium">฿{baht(o.total)}</span>
@@ -211,7 +212,7 @@ function CustomerDetail({ id, onClose }) {
                 <li key={p.id} className="flex justify-between py-2">
                   <span>
                     {REASON[p.reason] || p.reason}
-                    {p.orderId && <span className="text-slate-400"> · บิล #{p.orderId}</span>}
+                    {p.orderId && <span className="text-slate-400"> · บิล #{shortId(p.orderId)}</span>}
                     {p.note && <span className="text-slate-400"> · {p.note}</span>}
                     <div className="text-xs text-slate-400">{dateTime(p.createdAt)}</div>
                   </span>
