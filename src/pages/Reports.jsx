@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db } from '../db/db'
+import { baseQty, db } from '../db/db'
 import { baht, startOfDay, toDateInput } from '../lib/format'
 import { exportSalesReport } from '../lib/excel'
 
@@ -47,7 +47,7 @@ export default function Reports() {
   const { orders, items } = data
 
   const sales = orders.reduce((s, o) => s + o.total, 0)
-  const discount = orders.reduce((s, o) => s + o.discount + (o.pointDiscount || 0), 0)
+  const discount = orders.reduce((s, o) => s + o.discount + (o.pointDiscount || 0) + (o.promoDiscount || 0), 0)
   const pointDiscount = orders.reduce((s, o) => s + (o.pointDiscount || 0), 0)
   const memberSales = orders.filter((o) => o.customerId).reduce((s, o) => s + o.total, 0)
   // ยอดขายแยกตามพนักงาน (บิลเก่าก่อนเปิดระบบพนักงาน = "ไม่ระบุ")
@@ -68,7 +68,7 @@ export default function Reports() {
     items.reduce((m, i) => {
       const k = i.productId
       m[k] ??= { name: i.name, qty: 0, amount: 0 }
-      m[k].qty += i.qty
+      m[k].qty += baseQty(i)
       m[k].amount += i.qty * i.price
       return m
     }, {}),
@@ -90,7 +90,13 @@ export default function Reports() {
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-xl font-semibold">สรุปยอดขาย</h1>
+        <div className="mr-auto min-w-0">
+          <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+            <span aria-hidden>📊</span>
+            สรุปยอดขาย
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500">ยอดขาย กำไร และสินค้าขายดี ตามช่วงเวลาที่เลือก</p>
+        </div>
         <button className="btn-ghost px-3 py-1" disabled={exporting} onClick={doExport}>
           {exporting ? 'กำลังสร้างไฟล์…' : '⬇️ ส่งออก Excel'}
         </button>

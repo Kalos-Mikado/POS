@@ -7,6 +7,7 @@ import {
   hashSecret, makeRecoveryCode, normalizeRecovery, pinFields, randomSalt, ROLES, setCurrentStaff, useStaff,
 } from '../hooks/useStaff'
 import Modal from './Modal'
+import { logAudit } from '../lib/audit'
 
 const validPin = (p) => /^\d{4,6}$/.test(p)
 
@@ -27,6 +28,7 @@ export default function StaffSettings() {
     const recoveryHash = await hashSecret(normalizeRecovery(code), recoverySalt)
     setCurrentStaff(activeOwners[0].id)
     update({ staffEnabled: true, recoverySalt, recoveryHash })
+    logAudit('staff', 'เปิดระบบพนักงาน + PIN')
     setRecovery(code)
   }
 
@@ -37,7 +39,7 @@ export default function StaffSettings() {
         {s.staffEnabled ? (
           <button
             className="btn-ghost px-3 py-1 text-sm"
-            onClick={() => confirm('ปิดระบบพนักงาน? ทุกคนจะเข้าได้ทุกหน้าโดยไม่ต้องใส่ PIN') && update({ staffEnabled: false })}
+            onClick={() => confirm('ปิดระบบพนักงาน? ทุกคนจะเข้าได้ทุกหน้าโดยไม่ต้องใส่ PIN') && (update({ staffEnabled: false }), logAudit('staff', 'ปิดระบบพนักงาน + PIN'))}
           >
             ปิดระบบ
           </button>
@@ -120,6 +122,7 @@ function StaffForm({ staff, all, onClose }) {
     const data = { name: name.trim(), role, active: active ? 1 : 0, ...(pin ? await pinFields(pin) : {}) }
     if (isNew) await db.staff.add({ ...data, createdAt: Date.now() })
     else await db.staff.update(staff.id, data)
+    logAudit('staff', isNew ? `เพิ่มผู้ใช้ "${data.name}"` : `แก้ไขผู้ใช้ "${data.name}"${pin ? ' (เปลี่ยน PIN)' : ''}${active ? '' : ' (ปิดใช้งาน)'}`)
     onClose()
   }
 
@@ -127,6 +130,7 @@ function StaffForm({ staff, all, onClose }) {
     if (wasActiveOwner && otherOwners === 0) return setError('ลบเจ้าของคนสุดท้ายไม่ได้')
     if (confirm(`ลบ "${staff.name}"? (บิลเก่ายังแสดงชื่อเดิม)`)) {
       await db.staff.delete(staff.id)
+      logAudit('staff', `ลบผู้ใช้ "${staff.name}"`)
       onClose()
     }
   }

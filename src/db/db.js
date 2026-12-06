@@ -1,6 +1,6 @@
 import Dexie from 'dexie'
-import { isCloud } from '../cloud/state'
-import { nextId } from '../cloud/ids'
+import { getCloud, isCloud } from '../cloud/state'
+import { nextId, shortId } from '../cloud/ids'
 
 // เงินทั้งหมดเก็บเป็น "สตางค์" (จำนวนเต็ม) เพื่อเลี่ยงปัญหาทศนิยมของ float
 export const db = new Dexie('pos-db')
@@ -31,10 +31,20 @@ db.version(3).stores({
   outbox: '&key',
 })
 
+// v4: หลายหน่วยขาย (บาร์โค้ดของแพ็ค/ลัง), กะและลิ้นชักเงินสด, โปรโมชั่น, ประวัติการแก้ไข
+db.version(4).stores({
+  products: '++id, name, categoryId, &barcode, active, supplierId, *unitBarcodes',
+  orders: '++id, createdAt, status, customerId, staffId, shiftId',
+  shifts: '++id, openedAt, status, deviceNo',
+  promotions: '++id, active',
+  auditLog: '++id, at, action',
+})
+
 /** ตารางทั้งหมด (ใช้ในการสำรอง/กู้คืนข้อมูล และซิงก์คลาวด์) */
 export const ALL_TABLES = [
   'categories', 'products', 'orders', 'orderItems', 'stockMovements',
   'heldBills', 'staff', 'customers', 'pointTx', 'suppliers', 'purchases',
+  'shifts', 'promotions', 'auditLog',
 ]
 const SYNCED = new Set(ALL_TABLES)
 
@@ -161,6 +171,18 @@ export async function recompute(productIds, customerIds) {
 
 export class StockError extends Error {}
 
+/** บันทึกประวัติการแก้ไข (เรียกได้ทั้งใน/นอก transaction ที่มีตาราง auditLog) */
+export const auditEntry = (action, detail, staffName) => ({
+  at: Date.now(), action, detail: detail || '', staffName: staffName ?? null, deviceName: getCloud().deviceName ?? null,
+})
+
+// แจ้งเมื่อสินค้าลดลงถึงจุดเตือนหลังขาย (ใช้ส่ง LINE)
+const lowStockListeners = new Set()
+export const onLowStock = (cb) => (lowStockListeners.add(cb), () => lowStockListeners.delete(cb))
+
+/** จำนวนหน่วยย่อยของบรรทัดในตะกร้า/บิล (เช่น 2 แพ็ค x 6 = 12 ชิ้น) */
+export const baseQty = (line) => line.qty * (line.unitQty || 1)
+
 /** แต้มที่ได้จากยอดสุทธิ: ทุกๆ earnPer สตางค์ ได้ 1 แต้ม */
 export const pointsFor = (total, earnPer) => (earnPer > 0 ? Math.floor(total / earnPer) : 0)
 
@@ -171,18 +193,24 @@ export const pointsFor = (total, earnPer) => (earnPer > 0 ? Math.floor(total / e
 export async function checkout({
   cart, discount, paid, method, vatRate, allowNegativeStock,
   staff = null, customerId = null, pointsRedeem = 0, points = null, // points: { enabled, earnPer, redeemValue }
+  promos = [], shiftId = null, // promos: [{ id, name, amount }] ส่วนลดโปรโมชั่นที่คำนวณแล้ว
 }) {
-  return db.transaction(
+  const low = []
+  const id = await db.transaction(
     'rw',
-    [db.products, db.orders, db.orderItems, db.stockMovements, db.customers, db.pointTx],
+    [db.products, db.orders, db.orderItems, db.stockMovements, db.customers, db.pointTx, db.auditLog],
     async () => {
       const products = await db.products.bulkGet(cart.map((l) => l.productId))
+      const need = new Map() // productId → จำนวนหน่วยย่อยที่ขายในบิลนี้
       products.forEach((p, i) => {
         if (!p) throw new StockError(`ไม่พบสินค้า "${cart[i].name}"`)
-        if (!allowNegativeStock && p.stock < cart[i].qty) {
-          throw new StockError(`"${p.name}" เหลือ ${p.stock} ชิ้น ไม่พอขาย ${cart[i].qty} ชิ้น`)
-        }
+        need.set(p.id, (need.get(p.id) || 0) + baseQty(cart[i]))
       })
+      if (!allowNegativeStock) {
+        for (const p of products) {
+          if (p.stock < need.get(p.id)) throw new StockError(`"${p.name}" เหลือ ${p.stock} ${p.unit || 'ชิ้น'} ไม่พอขาย ${need.get(p.id)} ${p.unit || 'ชิ้น'}`)
+        }
+      }
 
       const customer = customerId ? await db.customers.get(customerId) : null
       if (customerId && !customer) throw new StockError('ไม่พบข้อมูลลูกค้า')
@@ -190,8 +218,9 @@ export async function checkout({
       if (usePoints > (customer?.points || 0)) throw new StockError(`ลูกค้ามีแต้มไม่พอ (มี ${customer.points} แต้ม)`)
 
       const subtotal = cart.reduce((s, l) => s + l.price * l.qty, 0)
-      const pointDiscount = Math.min(usePoints * (points?.redeemValue || 0), Math.max(0, subtotal - discount))
-      const total = Math.max(0, subtotal - discount - pointDiscount)
+      const promoDiscount = Math.min(promos.reduce((s, p) => s + p.amount, 0), subtotal)
+      const pointDiscount = Math.min(usePoints * (points?.redeemValue || 0), Math.max(0, subtotal - promoDiscount - discount))
+      const total = Math.max(0, subtotal - promoDiscount - discount - pointDiscount)
       // ราคาขายรวม VAT แล้ว (แบบที่ร้านไทยใช้ทั่วไป) จึงถอด VAT ออกมาแสดง
       const vat = vatRate > 0 ? Math.round((total * vatRate) / (100 + vatRate)) : 0
       const pointsEarned = points?.enabled && customer ? pointsFor(total, points.earnPer) : 0
@@ -201,6 +230,8 @@ export async function checkout({
         createdAt: now,
         subtotal,
         discount,
+        promoDiscount,
+        promos,
         pointDiscount,
         total,
         vat,
@@ -209,6 +240,7 @@ export async function checkout({
         change: Math.max(0, paid - total),
         method,
         status: 'paid',
+        shiftId,
         staffId: staff?.id ?? null,
         staffName: staff?.name ?? null,
         customerId: customer?.id ?? null,
@@ -221,13 +253,21 @@ export async function checkout({
       await db.orderItems.bulkAdd(
         cart.map((l, i) => ({
           orderId, productId: l.productId, name: l.name, price: l.price, qty: l.qty,
-          cost: products[i].cost || 0, // เก็บต้นทุน ณ เวลาขาย เพื่อคำนวณกำไรย้อนหลังได้ถูกต้อง
+          unitName: l.unitName || null, unitQty: l.unitQty || 1,
+          // เก็บต้นทุน (ต่อหน่วยที่ขาย) ณ เวลาขาย เพื่อคำนวณกำไรย้อนหลังได้ถูกต้อง
+          cost: (products[i].cost || 0) * (l.unitQty || 1),
         })),
       )
       for (let i = 0; i < cart.length; i++) {
-        const p = products[i]
-        await db.products.update(p.id, { stock: p.stock - cart[i].qty })
-        await db.stockMovements.add({ productId: p.id, createdAt: now, qty: -cart[i].qty, reason: 'sale', orderId })
+        await db.stockMovements.add({ productId: products[i].id, createdAt: now, qty: -baseQty(cart[i]), reason: 'sale', orderId })
+      }
+      for (const p of new Map(products.map((p) => [p.id, p])).values()) {
+        const after = p.stock - need.get(p.id)
+        await db.products.update(p.id, { stock: after })
+        if (p.active && p.stock > (p.lowStock || 0) && after <= (p.lowStock || 0)) low.push({ ...p, stock: after })
+      }
+      if (discount > 0) {
+        await db.auditLog.add(auditEntry('discount', `ส่วนลดท้ายบิล ฿${(discount / 100).toFixed(2)} (ยอด ฿${(subtotal / 100).toFixed(2)})`, staff?.name))
       }
 
       if (customer && (usePoints || pointsEarned)) {
@@ -244,13 +284,15 @@ export async function checkout({
       return orderId
     },
   )
+  if (low.length) lowStockListeners.forEach((l) => l(low))
+  return id
 }
 
 /** ยกเลิกบิล: คืนสต็อก คืนแต้ม และเปลี่ยนสถานะ (ไม่ลบ เพื่อเก็บประวัติ) */
 export async function voidOrder(orderId, staff = null) {
   return db.transaction(
     'rw',
-    [db.products, db.orders, db.orderItems, db.stockMovements, db.customers, db.pointTx],
+    [db.products, db.orders, db.orderItems, db.stockMovements, db.customers, db.pointTx, db.auditLog],
     async () => {
       const order = await db.orders.get(orderId)
       if (!order || order.status === 'void') return
@@ -258,8 +300,9 @@ export async function voidOrder(orderId, staff = null) {
       const now = Date.now()
       for (const it of items) {
         const p = await db.products.get(it.productId)
-        if (p) await db.products.update(p.id, { stock: p.stock + it.qty })
-        await db.stockMovements.add({ productId: it.productId, createdAt: now, qty: it.qty, reason: 'void', orderId })
+        const q = baseQty(it)
+        if (p) await db.products.update(p.id, { stock: p.stock + q })
+        await db.stockMovements.add({ productId: it.productId, createdAt: now, qty: q, reason: 'void', orderId })
       }
       if (order.customerId) {
         const c = await db.customers.get(order.customerId)
@@ -270,6 +313,7 @@ export async function voidOrder(orderId, staff = null) {
         }
       }
       await db.orders.update(orderId, { status: 'void', voidedAt: now, voidedBy: staff?.name ?? null })
+      await db.auditLog.add(auditEntry('order-void', `ยกเลิกบิล #${shortId(orderId)} ยอด ฿${(order.total / 100).toFixed(2)}`, staff?.name))
     },
   )
 }

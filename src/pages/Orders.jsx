@@ -24,7 +24,13 @@ export default function Orders() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-3 p-4">
-      <h1 className="text-xl font-semibold">ประวัติบิล</h1>
+      <div className=" min-w-0">
+          <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+            <span aria-hidden>🧾</span>
+            ประวัติบิล
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500">แตะบิลเพื่อดูใบเสร็จ พิมพ์ซ้ำ หรือยกเลิก (เจ้าของเท่านั้น)</p>
+        </div>
       <div className="flex items-center gap-2">
         <button className="btn-ghost px-3" onClick={() => shift(-1)} aria-label="วันก่อนหน้า">
           ‹

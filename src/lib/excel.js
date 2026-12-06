@@ -1,5 +1,5 @@
 import { shortId } from '../cloud/ids'
-import { db } from '../db/db'
+import { baseQty, db } from '../db/db'
 import { toDateInput } from './format'
 
 // ไลบรารี Excel โหลดเฉพาะตอนใช้ (dynamic import) เพื่อให้แอปหลักเปิดเร็ว
@@ -273,7 +273,7 @@ export async function exportSalesReport(from, to, label) {
     const x = days.get(d) || { bills: 0, sales: 0, discount: 0, vat: 0, cash: 0, promptpay: 0, cost: 0 }
     x.bills++
     x.sales += o.total
-    x.discount += o.discount
+    x.discount += o.discount + (o.promoDiscount || 0)
     x.vat += o.vat || 0
     x[o.method] = (x[o.method] || 0) + o.total
     days.set(d, x)
@@ -330,7 +330,7 @@ export async function exportSalesReport(from, to, label) {
   for (const it of items) {
     if (!paidIds.has(it.orderId)) continue
     const x = byProduct.get(it.productId) || { name: it.name, qty: 0, amount: 0, cost: 0 }
-    x.qty += it.qty
+    x.qty += baseQty(it)
     x.amount += it.qty * it.price
     x.cost += it.qty * (it.cost || 0)
     byProduct.set(it.productId, x)

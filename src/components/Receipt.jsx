@@ -39,6 +39,9 @@ function ReceiptBody({ order, items, s }) {
       ))}
       <div className="my-1 border-t border-dashed border-black" />
       <Row label="รวม" value={baht(order.subtotal)} />
+      {(order.promos || []).map((p) => (
+        <Row key={p.id} label={`โปร: ${p.name}`} value={`-${baht(p.amount)}`} />
+      ))}
       {order.discount > 0 && <Row label="ส่วนลด" value={`-${baht(order.discount)}`} />}
       {order.pointDiscount > 0 && <Row label={`ใช้แต้ม ${order.pointsRedeemed}`} value={`-${baht(order.pointDiscount)}`} />}
       <Row label="ยอดสุทธิ" value={baht(order.total)} bold />

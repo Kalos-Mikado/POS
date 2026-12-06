@@ -18,6 +18,10 @@ export const DEFAULT_SETTINGS = {
   pointsEnabled: false, // เปิดระบบแต้มสะสม
   pointsEarnPer: 2500, // ซื้อครบทุกกี่สตางค์ ได้ 1 แต้ม (2500 = 25 บาท)
   pointsRedeemValue: 100, // 1 แต้ม มีค่ากี่สตางค์ (100 = 1 บาท)
+  shiftRequired: false, // ต้องเปิดกะก่อนขาย
+  lineEnabled: false, // แจ้งเตือนผ่าน LINE OA
+  lineLowStock: true, // แจ้งเมื่อสินค้าใกล้หมด
+  lineShiftClose: true, // ส่งสรุปเมื่อปิดกะ
 }
 
 let cache = read()

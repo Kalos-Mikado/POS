@@ -9,6 +9,7 @@ import { initIds } from './cloud/ids'
 import { getCloud, setCloud } from './cloud/state'
 import { cloudAvailable } from './cloud/supabase'
 import { startSync } from './cloud/sync'
+import { startLineAlerts } from './lib/line'
 
 async function boot() {
   await db.open()
@@ -20,6 +21,7 @@ async function boot() {
   await initIds(db, ALL_TABLES)
   if (getCloud().mode === 'local') await seedIfEmpty()
   if (getCloud().mode === 'cloud') startSync()
+  startLineAlerts()
 }
 
 requestPersistence()

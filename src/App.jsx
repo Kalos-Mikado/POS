@@ -7,24 +7,19 @@ import Reports from './pages/Reports'
 import Settings from './pages/Settings'
 import Customers from './pages/Customers'
 import Purchases from './pages/Purchases'
+import Shifts from './pages/Shifts'
+import Promotions from './pages/Promotions'
+import Audit from './pages/Audit'
+import Menu from './pages/Menu'
 import LockScreen from './components/LockScreen'
-import Modal from './components/Modal'
-import { setCurrentStaff, useStaff } from './hooks/useStaff'
+import LogoutButton from './components/LogoutButton'
+import { useStaff } from './hooks/useStaff'
+import { useSettings } from './hooks/useSettings'
 import { seedIfEmpty } from './db/db'
 import { ReLogin, Welcome } from './cloud/CloudForms'
 import { SyncBadge, useCloud } from './cloud/CloudSettings'
 import { leaveShop, useSyncStatus } from './cloud/sync'
-
-const NAV = [
-  { to: '/', label: 'ขาย', icon: '🛒' },
-  { to: '/products', label: 'สินค้า', icon: '📦' },
-  // จอมือถือมีที่จำกัด: เข้าหน้าซื้อเข้าจากปุ่มในหน้าสินค้าแทน
-  { to: '/purchases', label: 'ซื้อเข้า', icon: '📥', desktopOnly: true },
-  { to: '/orders', label: 'บิล', icon: '🧾' },
-  { to: '/customers', label: 'ลูกค้า', icon: '👥' },
-  { to: '/reports', label: 'สรุป', icon: '📊' },
-  { to: '/settings', label: 'ตั้งค่า', icon: '⚙️' },
-]
+import { GROUPS, PAGES } from './nav'
 
 function useOnline() {
   const [online, setOnline] = useState(navigator.onLine)
@@ -41,16 +36,76 @@ function useOnline() {
   return online
 }
 
-const itemClass = (isActive) =>
-  `flex flex-1 flex-col items-center gap-0.5 py-2 text-xs md:flex-none md:py-3 ${
-    isActive ? 'text-emerald-700 font-semibold' : 'text-slate-500'
-  }`
+/** แถบด้านซ้าย (แท็บเล็ต/คอม): จัดเป็นกลุ่ม มีชื่อเต็มเมื่อจอกว้าง */
+function SideNav({ pages, cloud, staff, shopName }) {
+  const groups = Object.keys(GROUPS)
+    .map((g) => [g, pages.filter((p) => p.group === g)])
+    .filter(([, list]) => list.length)
+  return (
+    <nav className="hidden shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white py-3 md:flex md:w-20 lg:w-56">
+      <div className="px-2 pb-3 text-center lg:px-4 lg:text-left">
+        <div className="text-sm font-bold text-emerald-700 lg:text-lg">EasyPOS</div>
+        <div className="hidden truncate text-xs text-slate-500 lg:block">{shopName}</div>
+      </div>
+      {groups.map(([g, list]) => (
+        <div key={g} className="mb-2">
+          <div className="hidden px-4 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400 lg:block">{GROUPS[g]}</div>
+          {list.map((n) => (
+            <NavLink
+              key={n.to}
+              to={n.to}
+              end={n.to === '/'}
+              className={({ isActive }) =>
+                `mx-2 flex flex-col items-center gap-0.5 rounded-lg px-2 py-2 text-xs lg:flex-row lg:gap-3 lg:text-sm ${
+                  isActive ? 'bg-emerald-50 font-semibold text-emerald-700' : 'text-slate-600 hover:bg-slate-50'
+                }`
+              }
+            >
+              <span className="text-xl lg:text-lg">{n.icon}</span>
+              <span className="lg:hidden">{n.short || n.label}</span>
+              <span className="hidden lg:inline">{n.label}</span>
+            </NavLink>
+          ))}
+        </div>
+      ))}
+      <div className="mt-auto space-y-1 px-2 pt-2">
+        {cloud.mode === 'cloud' && (
+          <div className="flex flex-col items-center gap-0.5 rounded-lg px-2 py-2 text-xs text-slate-500 lg:flex-row lg:gap-3 lg:text-sm" title="สถานะซิงก์คลาวด์">
+            <SyncBadge />
+            <span className="max-w-full truncate">{cloud.shopCode}</span>
+          </div>
+        )}
+        {staff.enabled && <LogoutButton variant="side" />}
+      </div>
+    </nav>
+  )
+}
+
+/** แถบล่าง (มือถือ): 4 หน้าที่ใช้บ่อย + "เมนู" รวมทุกอย่าง */
+function BottomNav({ pages }) {
+  const main = pages.filter((p) => p.main)
+  const cls = ({ isActive }) => `flex flex-1 flex-col items-center gap-0.5 py-2 text-xs ${isActive ? 'font-semibold text-emerald-700' : 'text-slate-500'}`
+  return (
+    <nav className="flex shrink-0 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] md:hidden">
+      {main.map((n) => (
+        <NavLink key={n.to} to={n.to} end={n.to === '/'} className={cls}>
+          <span className="text-xl">{n.icon}</span>
+          {n.short || n.label}
+        </NavLink>
+      ))}
+      <NavLink to="/menu" className={cls}>
+        <span className="text-xl">☰</span>
+        เมนู
+      </NavLink>
+    </nav>
+  )
+}
 
 export default function App() {
   const online = useOnline()
   const staff = useStaff()
+  const [settings] = useSettings()
   const { pathname } = useLocation()
-  const [confirmLogout, setConfirmLogout] = useState(false)
   const cloud = useCloud()
   const sync = useSyncStatus()
 
@@ -64,59 +119,12 @@ export default function App() {
   if (staff.enabled && staff.loading) return null
   if (staff.enabled && !staff.current) return <LockScreen />
 
-  const nav = NAV.filter((n) => staff.canVisit(n.to))
+  const pages = PAGES.filter((n) => staff.canVisit(n.to))
 
   return (
     <div className="flex h-full flex-col md:flex-row">
-      <nav className="order-last flex shrink-0 border-t border-slate-200 bg-white md:order-first md:w-24 md:flex-col md:border-t-0 md:border-r md:py-3">
-        <div className="hidden px-2 pb-3 text-center text-sm font-bold text-emerald-700 md:block">EasyPOS</div>
-        {nav.map((n) => (
-          <NavLink
-            key={n.to}
-            to={n.to}
-            end={n.to === '/'}
-            className={({ isActive }) => `${itemClass(isActive)} ${n.desktopOnly ? 'hidden md:flex' : ''}`}
-          >
-            <span className="text-xl">{n.icon}</span>
-            {n.label}
-          </NavLink>
-        ))}
-        {cloud.mode === 'cloud' && (
-          <div className={`${itemClass(false)} ${staff.enabled ? '' : 'md:mt-auto'} hidden md:flex`} title="สถานะซิงก์คลาวด์">
-            <SyncBadge />
-            <span className="max-w-16 truncate">{cloud.shopCode}</span>
-          </div>
-        )}
-        {staff.enabled && (
-          <button className={`${itemClass(false)} ${cloud.mode === 'cloud' ? '' : 'md:mt-auto'}`} onClick={() => setConfirmLogout(true)} title="ออกจากระบบ / เปลี่ยนผู้ใช้">
-            <span className="text-xl">🔒</span>
-            <span className="max-w-16 truncate">{staff.current.name}</span>
-          </button>
-        )}
-      </nav>
-      {confirmLogout && (
-        <Modal title="ออกจากระบบ?" onClose={() => setConfirmLogout(false)}>
-          <p className="mb-1">
-            ต้องการออกจากระบบของ <b>{staff.current.name}</b> ใช่ไหม?
-          </p>
-          <p className="mb-4 text-sm text-slate-500">ต้องใส่ PIN อีกครั้งเพื่อเข้าใช้งาน · สินค้าในตะกร้าที่ยังไม่ชำระจะหายไป ถ้าจะเก็บไว้ให้กด "พักบิล" ก่อน</p>
-          <div className="flex gap-2">
-            <button className="btn-ghost flex-1" onClick={() => setConfirmLogout(false)} autoFocus>
-              ยกเลิก
-            </button>
-            <button
-              className="btn-danger flex-1"
-              onClick={() => {
-                setConfirmLogout(false)
-                setCurrentStaff(null)
-              }}
-            >
-              🔒 ออกจากระบบ
-            </button>
-          </div>
-        </Modal>
-      )}
-      <main className="relative min-h-0 flex-1 overflow-auto">
+      <SideNav pages={pages} cloud={cloud} staff={staff} shopName={settings.shopName} />
+      <main className="relative order-first min-h-0 flex-1 overflow-auto md:order-none">
         {!online && (
           <div className="sticky top-0 z-10 bg-amber-100 px-4 py-1 text-center text-sm text-amber-800">
             {cloud.mode === 'cloud'
@@ -131,14 +139,19 @@ export default function App() {
             <Route path="/" element={<Sale />} />
             <Route path="/products" element={<Products />} />
             <Route path="/purchases" element={<Purchases />} />
+            <Route path="/promotions" element={<Promotions />} />
             <Route path="/orders" element={<Orders />} />
+            <Route path="/shifts" element={<Shifts />} />
             <Route path="/customers" element={<Customers />} />
             <Route path="/reports" element={<Reports />} />
+            <Route path="/audit" element={<Audit />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/menu" element={<Menu pages={pages} />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         )}
       </main>
+      <BottomNav pages={pages} />
     </div>
   )
 }

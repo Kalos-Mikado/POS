@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { db, receivePurchase, voidPurchase } from '../db/db'
+import { baseQty, db, receivePurchase, voidPurchase } from '../db/db'
 import { baht, dateTime, startOfDay, toBahtInput, toSatang } from '../lib/format'
 import { useStaff } from '../hooks/useStaff'
 import Modal from '../components/Modal'
 import BarcodeScanner from '../components/BarcodeScanner'
+import { logAudit } from '../lib/audit'
 
 const DAY = 86400000
 const SALES_WINDOW = 14 // ดูยอดขายย้อนหลังกี่วัน
@@ -17,7 +18,13 @@ export default function Purchases() {
   return (
     <div className="mx-auto max-w-5xl space-y-3 p-4 pb-8">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-xl font-semibold">ซื้อของเข้า</h1>
+        <div className="mr-auto min-w-0">
+          <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+            <span aria-hidden>📥</span>
+            ซื้อของเข้า
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500">บันทึกของที่รับจากซัพพลายเออร์ สต็อกและต้นทุนปรับให้อัตโนมัติ</p>
+        </div>
         <button className="btn-primary" onClick={() => setDraft({ supplierId: '', lines: [] })}>
           + รับของเข้า
         </button>
@@ -117,7 +124,10 @@ function PurchaseDetail({ purchase: p, onClose }) {
         <button
           className="btn-ghost mt-4 text-rose-600"
           onClick={async () => {
-            if (confirm('ยกเลิกใบรับของนี้? สต็อกที่รับเข้าจะถูกหักออก (ต้นทุนเฉลี่ยจะไม่ถูกย้อนกลับ)')) await voidPurchase(p.id)
+            if (confirm('ยกเลิกใบรับของนี้? สต็อกที่รับเข้าจะถูกหักออก (ต้นทุนเฉลี่ยจะไม่ถูกย้อนกลับ)')) {
+              await voidPurchase(p.id)
+              logAudit('purchase-void', `ยกเลิกใบรับของ ${p.supplierName || ''} ยอด ฿${baht(p.total)}`)
+            }
           }}
         >
           ยกเลิกใบรับของ
@@ -304,7 +314,7 @@ function Reorder({ onCreate }) {
     const orders = await db.orders.where('createdAt').aboveOrEqual(from).filter((o) => o.status === 'paid').toArray()
     const items = await db.orderItems.where('orderId').anyOf(orders.map((o) => o.id)).toArray()
     const sold = {}
-    for (const it of items) sold[it.productId] = (sold[it.productId] || 0) + it.qty
+    for (const it of items) sold[it.productId] = (sold[it.productId] || 0) + baseQty(it)
     const products = await db.products.where('active').equals(1).toArray()
     return products
       .map((p) => {

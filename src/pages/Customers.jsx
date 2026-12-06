@@ -8,6 +8,7 @@ import { useStaff } from '../hooks/useStaff'
 import Modal from '../components/Modal'
 import CustomerPicker, { normPhone } from '../components/CustomerPicker'
 import ReceiptModal from '../components/Receipt'
+import { logAudit } from '../lib/audit'
 
 const SORTS = {
   recent: { label: 'มาล่าสุด', fn: (a, b) => (b.lastVisitAt || b.createdAt || 0) - (a.lastVisitAt || a.createdAt || 0) },
@@ -33,7 +34,13 @@ export default function Customers() {
   return (
     <div className="mx-auto max-w-4xl space-y-3 p-4 pb-8">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-xl font-semibold">ลูกค้า / สมาชิก</h1>
+        <div className="mr-auto min-w-0">
+          <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900">
+            <span aria-hidden>👥</span>
+            ลูกค้า / สมาชิก
+          </h1>
+          <p className="mt-0.5 text-sm text-slate-500">ค้นหาด้วยชื่อหรือเบอร์ แตะเพื่อดูประวัติซื้อและแต้ม</p>
+        </div>
         <button className="btn-primary" onClick={() => setAdding(true)}>
           + เพิ่มลูกค้า
         </button>
@@ -116,6 +123,7 @@ function CustomerDetail({ id, onClose }) {
     if (!n) return
     const note = prompt('เหตุผล (ไม่บังคับ)') || ''
     await adjustPoints(id, n, note)
+    logAudit('points', `"${c.name}" ${n > 0 ? '+' : ''}${n} แต้ม${note ? ` (${note})` : ''}`)
   }
 
   const remove = async () => {
@@ -125,6 +133,7 @@ function CustomerDetail({ id, onClose }) {
         await db.pointTx.where({ customerId: id }).delete()
         await db.customers.delete(id)
       })
+      logAudit('customer-delete', `ลบลูกค้า "${c.name}"`)
       onClose()
     }
   }

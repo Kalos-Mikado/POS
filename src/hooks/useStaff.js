@@ -13,7 +13,7 @@ import { useSettings } from './useSettings'
 export const ROLES = { owner: 'เจ้าของ', cashier: 'พนักงานขาย' }
 
 // หน้าที่พนักงานขายเข้าได้ (เจ้าของเข้าได้ทุกหน้า)
-const CASHIER_PATHS = ['/', '/orders', '/customers']
+const CASHIER_PATHS = ['/', '/orders', '/customers', '/shifts', '/menu']
 
 const KEY = 'pos-current-staff'
 const listeners = new Set()
@@ -25,6 +25,8 @@ export function setCurrentStaff(id) {
   else sessionStorage.removeItem(KEY)
   listeners.forEach((l) => l())
 }
+
+export const getCurrentStaffId = () => currentId
 
 const subscribe = (cb) => (listeners.add(cb), () => listeners.delete(cb))
 

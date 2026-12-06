@@ -9,6 +9,8 @@ import ProductThumb, { shrinkImage } from '../components/ProductThumb'
 import BarcodeScanner from '../components/BarcodeScanner'
 import ImportProducts from '../components/ImportProducts'
 import { exportProducts } from '../lib/excel'
+import { logAudit } from '../lib/audit'
+import PageHeader, { Empty } from '../components/PageHeader'
 
 const REASON = {
   sale: 'ขาย', void: 'ยกเลิกบิล', restock: 'รับของเข้า', adjust: 'ปรับยอด', initial: 'ยอดเริ่มต้น', import: 'นำเข้าจากไฟล์', opening: 'ยอดยกมา',
@@ -27,11 +29,12 @@ export default function Products() {
   const [exporting, setExporting] = useState(false)
   const [scanAdd, setScanAdd] = useState(false)
   const [found, setFound] = useState(null) // สินค้าที่สแกนเจอว่ามีอยู่แล้ว
+  const [more, setMore] = useState(false)
 
   // สแกนเพื่อเพิ่มสินค้า: ของใหม่ -> เปิดฟอร์มพร้อมบาร์โค้ด / มีแล้ว -> ถามว่าจะทำอะไรกับตัวเดิม
   const onScanAdd = async (code) => {
     setScanAdd(false)
-    const existing = await db.products.where('barcode').equals(code).first()
+    const existing = (await db.products.where('barcode').equals(code).first()) || (await db.products.where('unitBarcodes').equals(code).first())
     if (existing) setFound(existing)
     else setEditing({ barcode: code })
   }
@@ -57,27 +60,38 @@ export default function Products() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-3 p-4 pb-8">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-xl font-semibold">สินค้าและสต็อก</h1>
-        <Link to="/purchases" className="btn-ghost">
-          📥 ซื้อเข้า
-        </Link>
-        <button className="btn-ghost" onClick={() => setImportOpen(true)}>
-          ⬆️ นำเข้า
-        </button>
-        <button className="btn-ghost" disabled={exporting} onClick={doExport}>
-          ⬇️ ส่งออก Excel
-        </button>
-        <button className="btn-ghost" onClick={() => setCatsOpen(true)}>
-          หมวดหมู่
-        </button>
+      <PageHeader icon="📦" title="สินค้าและสต็อก" desc="แตะ “สต็อก” เพื่อรับของเข้าหรือนับสต็อก · แตะ “แก้ไข” เพื่อเปลี่ยนราคา รูป หน่วยขาย">
         <button className="btn-ghost" onClick={() => setScanAdd(true)}>
-          📷 สแกนเพิ่มสินค้า
+          📷 สแกนเพิ่ม
         </button>
         <button className="btn-primary" onClick={() => setEditing({})}>
           + เพิ่มสินค้า
         </button>
-      </div>
+        <div className="relative">
+          <button className="btn-ghost px-3" onClick={() => setMore(!more)} aria-label="เมนูเพิ่มเติม">
+            ⋯
+          </button>
+          {more && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setMore(false)} />
+              <div className="absolute right-0 z-40 mt-1 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white text-sm shadow-lg" onClick={() => setMore(false)}>
+                <Link to="/purchases" className="block px-4 py-2.5 hover:bg-slate-50">
+                  📥 ซื้อเข้า / รับของจากซัพพลายเออร์
+                </Link>
+                <button className="block w-full px-4 py-2.5 text-left hover:bg-slate-50" onClick={() => setCatsOpen(true)}>
+                  🗂️ จัดการหมวดหมู่
+                </button>
+                <button className="block w-full px-4 py-2.5 text-left hover:bg-slate-50" onClick={() => setImportOpen(true)}>
+                  ⬆️ นำเข้าจาก Excel / CSV
+                </button>
+                <button className="block w-full px-4 py-2.5 text-left hover:bg-slate-50" disabled={exporting} onClick={doExport}>
+                  ⬇️ ส่งออกรายการเป็น Excel
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </PageHeader>
 
       <div className="flex flex-wrap gap-2">
         <input className="input max-w-xs" placeholder="ค้นหาชื่อ / บาร์โค้ด" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -99,6 +113,11 @@ export default function Products() {
                 <div className="text-xs text-slate-500">
                   {catName[p.categoryId] || 'ไม่มีหมวด'} · ทุน ฿{baht(p.cost)} {p.barcode && `· ${p.barcode}`}
                 </div>
+                {p.units?.length > 0 && (
+                  <div className="truncate text-xs text-sky-700">
+                    {p.units.map((u) => `${u.name} (${u.qty}) ฿${baht(u.price)}`).join(' · ')}
+                  </div>
+                )}
               </div>
               <div className="text-right">
                 <div className="font-semibold">฿{baht(p.price)}</div>
@@ -106,7 +125,7 @@ export default function Products() {
                   className={`text-sm underline-offset-2 hover:underline ${low ? 'font-semibold text-rose-600' : 'text-slate-500'}`}
                   onClick={() => setStockOf(p)}
                 >
-                  สต็อก {p.stock}
+                  สต็อก {p.stock} {p.unit || ''}
                 </button>
               </div>
               <button className="btn-ghost px-3" onClick={() => setEditing(p)}>
@@ -115,7 +134,9 @@ export default function Products() {
             </div>
           )
         })}
-        {products && list.length === 0 && <p className="p-8 text-center text-slate-400">ไม่มีสินค้า</p>}
+        {products && list.length === 0 && (
+          <Empty icon="📦" title={products.length ? 'ไม่พบสินค้าที่ค้นหา' : 'ยังไม่มีสินค้า'} hint={products.length ? 'ลองคำค้นอื่น หรือปิดตัวกรอง “ใกล้หมด”' : 'กด “+ เพิ่มสินค้า” หรือนำเข้าจาก Excel'} />
+        )}
       </div>
 
       {editing && (
@@ -194,6 +215,8 @@ function ProductForm({ product, categories, onClose, onOpenProduct, onStock }) {
     barcode: product.barcode || '',
     active: product.active ?? 1,
     image: product.image,
+    unit: product.unit || 'ชิ้น',
+    units: (product.units || []).map((u) => ({ name: u.name, qty: String(u.qty), price: toBahtInput(u.price), barcode: u.barcode || '' })),
   })
   const [error, setError] = useState('')
   const [scanning, setScanning] = useState(false)
@@ -204,16 +227,33 @@ function ProductForm({ product, categories, onClose, onOpenProduct, onStock }) {
   const duplicate = useLiveQuery(
     async () => {
       if (!code) return null
-      const p = await db.products.where('barcode').equals(code).first()
+      const p = (await db.products.where('barcode').equals(code).first()) || (await db.products.where('unitBarcodes').equals(code).first())
       return p && p.id !== product.id ? p : null
     },
     [code, product.id],
   )
 
+  const setUnit = (i, patch) => setF({ ...f, units: f.units.map((u, j) => (j === i ? { ...u, ...patch } : u)) })
+
   const save = async (e) => {
     e.preventDefault()
     if (duplicate) return setError(`บาร์โค้ดนี้เป็นของ "${duplicate.name}" อยู่แล้ว`)
     if (!f.name.trim()) return setError('กรุณาใส่ชื่อสินค้า')
+    const units = []
+    for (const u of f.units) {
+      if (!u.name.trim() && !u.qty && !u.price) continue
+      const qty = parseInt(u.qty)
+      if (!u.name.trim()) return setError('ใส่ชื่อหน่วยขาย เช่น แพ็ค / ลัง')
+      if (!(qty >= 2)) return setError(`"${u.name}" ต้องมีจำนวนอย่างน้อย 2 ${f.unit || 'ชิ้น'}`)
+      units.push({ name: u.name.trim(), qty, price: toSatang(u.price), barcode: u.barcode.trim() || undefined })
+    }
+    // บาร์โค้ดของทุกหน่วยต้องไม่ซ้ำกันเอง และไม่ซ้ำกับสินค้าอื่น
+    const codes = [f.barcode.trim(), ...units.map((u) => u.barcode)].filter(Boolean)
+    if (new Set(codes).size !== codes.length) return setError('บาร์โค้ดของแต่ละหน่วยต้องไม่ซ้ำกัน')
+    for (const c of units.map((u) => u.barcode).filter(Boolean)) {
+      const other = (await db.products.where('barcode').equals(c).first()) || (await db.products.where('unitBarcodes').equals(c).first())
+      if (other && other.id !== product.id) return setError(`บาร์โค้ด ${c} เป็นของ "${other.name}" อยู่แล้ว`)
+    }
     const data = {
       name: f.name.trim(),
       categoryId: f.categoryId === '' ? null : Number(f.categoryId),
@@ -224,6 +264,9 @@ function ProductForm({ product, categories, onClose, onOpenProduct, onStock }) {
       barcode: f.barcode.trim() || undefined, // undefined = ไม่ใส่ใน unique index
       active: f.active ? 1 : 0,
       image: f.image,
+      unit: f.unit.trim() || 'ชิ้น',
+      units,
+      unitBarcodes: units.map((u) => u.barcode).filter(Boolean),
     }
     try {
       if (isNew) {
@@ -232,7 +275,14 @@ function ProductForm({ product, categories, onClose, onOpenProduct, onStock }) {
           const id = await db.products.add({ ...data, stock })
           if (stock) await db.stockMovements.add({ productId: id, createdAt: Date.now(), qty: stock, reason: 'initial' })
         })
+        logAudit('product-add', `เพิ่ม "${data.name}" ราคา ฿${baht(data.price)} สต็อก ${stock}`)
       } else {
+        const changes = []
+        if (data.price !== product.price) changes.push(`ราคา ฿${baht(product.price)} → ฿${baht(data.price)}`)
+        if (data.cost !== (product.cost || 0)) changes.push(`ต้นทุน ฿${baht(product.cost)} → ฿${baht(data.cost)}`)
+        const unitText = (us) => (us || []).map((u) => `${u.name}=฿${baht(u.price)}`).join(', ')
+        if (unitText(data.units) !== unitText(product.units)) changes.push(`หน่วยขาย: ${unitText(data.units) || '-'}`)
+        if (changes.length) logAudit('price', `"${data.name}" ${changes.join(' · ')}`)
         // put แทน update เพื่อให้ลบ barcode/image ออกได้จริง
         await db.transaction('rw', db.products, async () => {
           const cur = (await db.products.get(product.id)) || product
@@ -250,10 +300,12 @@ function ProductForm({ product, categories, onClose, onOpenProduct, onStock }) {
     if (sold > 0) {
       if (confirm('สินค้านี้มีประวัติการขาย จะซ่อนแทนการลบ เพื่อให้รายงานยังถูกต้อง ตกลงไหม?')) {
         await db.products.update(product.id, { active: 0 })
+        logAudit('product-delete', `ซ่อน "${product.name}"`)
         onClose()
       }
     } else if (confirm(`ลบ "${product.name}" ถาวร?`)) {
       await db.products.delete(product.id)
+      logAudit('product-delete', `ลบ "${product.name}"`)
       onClose()
     }
   }
@@ -361,6 +413,40 @@ function ProductForm({ product, categories, onClose, onOpenProduct, onStock }) {
             onClose={() => setScanning(false)}
           />
         )}
+        <div className="rounded-lg border border-slate-200 p-3">
+          <div className="mb-1 text-sm font-medium">หน่วยขาย</div>
+          <div className="mb-2 flex items-center gap-2 text-sm">
+            <span className="text-slate-600">นับสต็อกเป็น</span>
+            <input className="input w-24 py-1" value={f.unit} onChange={set('unit')} placeholder="ชิ้น" />
+          </div>
+          <p className="mb-2 text-xs text-slate-500">
+            ขายเป็นแพ็ค/ลังได้ด้วย เช่น “แพ็ค = 6 {f.unit || 'ชิ้น'} ราคา 40 บาท” ระบบตัดสต็อกเป็น{f.unit || 'ชิ้น'}ให้อัตโนมัติ
+          </p>
+          {f.units.map((u, i) => (
+            <div key={i} className="mb-2 rounded-lg bg-slate-50 p-2">
+              <div className="mb-1 flex items-center gap-1">
+                <input className="input px-2 py-1" placeholder="ชื่อหน่วย เช่น แพ็ค / ลัง" value={u.name} onChange={(e) => setUnit(i, { name: e.target.value })} />
+                <button type="button" className="px-2 text-slate-400 hover:text-rose-600" onClick={() => setF({ ...f, units: f.units.filter((_, j) => j !== i) })} aria-label="ลบหน่วย">
+                  ✕
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-1">
+                <label className="text-xs text-slate-500">
+                  1 {u.name || 'หน่วย'} = กี่{f.unit || 'ชิ้น'}
+                  <input className="input px-2 py-1 text-sm" inputMode="numeric" value={u.qty} onChange={(e) => setUnit(i, { qty: e.target.value })} />
+                </label>
+                <label className="text-xs text-slate-500">
+                  ราคาขาย (บาท)
+                  <input className="input px-2 py-1 text-sm" inputMode="decimal" value={u.price} onChange={(e) => setUnit(i, { price: e.target.value })} />
+                </label>
+              </div>
+              <input className="input mt-1 px-2 py-1 text-sm" placeholder="บาร์โค้ดของหน่วยนี้ (ถ้ามี)" value={u.barcode} onChange={(e) => setUnit(i, { barcode: e.target.value })} />
+            </div>
+          ))}
+          <button type="button" className="text-sm text-emerald-700" onClick={() => setF({ ...f, units: [...f.units, { name: '', qty: '', price: '', barcode: '' }] })}>
+            + เพิ่มหน่วยขาย (แพ็ค / ลัง)
+          </button>
+        </div>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={!!f.active} onChange={(e) => setF({ ...f, active: e.target.checked ? 1 : 0 })} />
           แสดงในหน้าขาย
@@ -401,8 +487,13 @@ function StockModal({ productId, onClose }) {
   const apply = async () => {
     const n = parseInt(qty)
     if (!Number.isFinite(n)) return
-    if (mode === 'restock') await adjustStock(productId, n, 'restock')
-    else await adjustStock(productId, n - product.stock, 'adjust') // นับจริงได้ n ชิ้น
+    if (mode === 'restock') {
+      await adjustStock(productId, n, 'restock')
+      logAudit('stock', `"${product.name}" รับเข้า +${n} (${product.stock} → ${product.stock + n})`)
+    } else {
+      await adjustStock(productId, n - product.stock, 'adjust') // นับจริงได้ n ชิ้น
+      logAudit('stock', `"${product.name}" นับสต็อก ${product.stock} → ${n}`)
+    }
     setQty('')
   }
 
