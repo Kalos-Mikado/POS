@@ -1,24 +1,47 @@
 import { useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/db'
-import { baht, startOfDay } from '../lib/format'
+import { baht, startOfDay, toDateInput } from '../lib/format'
+import { exportSalesReport } from '../lib/excel'
 
 const DAY = 86400000
-const RANGES = [
-  { key: 1, label: 'วันนี้' },
-  { key: 7, label: '7 วัน' },
-  { key: 30, label: '30 วัน' },
-]
+const monthStart = (offset = 0) => {
+  const d = new Date()
+  return new Date(d.getFullYear(), d.getMonth() + offset, 1).getTime()
+}
+const monthLabel = (ts) => new Date(ts).toLocaleDateString('th-TH', { month: 'long', year: 'numeric' })
+
+// ช่วงวันที่: from (รวม) ถึง to (ไม่รวม)
+const RANGES = {
+  today: { label: 'วันนี้', get: () => [startOfDay(), startOfDay() + DAY] },
+  d7: { label: '7 วัน', get: () => [startOfDay() - 6 * DAY, startOfDay() + DAY] },
+  d30: { label: '30 วัน', get: () => [startOfDay() - 29 * DAY, startOfDay() + DAY] },
+  month: { label: 'เดือนนี้', get: () => [monthStart(0), monthStart(1)] },
+  lastMonth: { label: 'เดือนก่อน', get: () => [monthStart(-1), monthStart(0)] },
+}
 
 export default function Reports() {
-  const [days, setDays] = useState(1)
-  const from = startOfDay() - (days - 1) * DAY
+  const [range, setRange] = useState('today')
+  const [exporting, setExporting] = useState(false)
+  const [from, to] = RANGES[range].get()
+  const days = Math.round((to - from) / DAY)
 
   const data = useLiveQuery(async () => {
-    const orders = await db.orders.where('createdAt').aboveOrEqual(from).filter((o) => o.status === 'paid').toArray()
+    const orders = await db.orders.where('createdAt').between(from, to, true, false).filter((o) => o.status === 'paid').toArray()
     const items = await db.orderItems.where('orderId').anyOf(orders.map((o) => o.id)).toArray()
     return { orders, items }
-  }, [from])
+  }, [from, to])
+
+  const doExport = async () => {
+    setExporting(true)
+    try {
+      const label = range === 'month' || range === 'lastMonth' ? monthLabel(from) : `${toDateInput(from)}_${toDateInput(to - 1)}`
+      await exportSalesReport(from, to, label.replace(/\s+/g, '-'))
+    } catch (e) {
+      alert(`ส่งออกไม่สำเร็จ: ${e.message}`)
+    }
+    setExporting(false)
+  }
 
   if (!data) return null
   const { orders, items } = data
@@ -54,13 +77,19 @@ export default function Reports() {
 
   return (
     <div className="mx-auto max-w-4xl space-y-4 p-4">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-xl font-semibold">สรุปยอดขาย</h1>
-        {RANGES.map((r) => (
-          <button key={r.key} className={days === r.key ? 'btn-primary px-3 py-1' : 'btn-ghost px-3 py-1'} onClick={() => setDays(r.key)}>
+        <button className="btn-ghost px-3 py-1" disabled={exporting} onClick={doExport}>
+          {exporting ? 'กำลังสร้างไฟล์…' : '⬇️ ส่งออก Excel'}
+        </button>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {Object.entries(RANGES).map(([key, r]) => (
+          <button key={key} className={range === key ? 'btn-primary px-3 py-1' : 'btn-ghost px-3 py-1'} onClick={() => setRange(key)}>
             {r.label}
           </button>
         ))}
+        {(range === 'month' || range === 'lastMonth') && <span className="self-center text-sm text-slate-500">{monthLabel(from)}</span>}
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

@@ -8,6 +8,7 @@ import ProductThumb from '../components/ProductThumb'
 import Modal from '../components/Modal'
 import PromptPayQR from '../components/PromptPayQR'
 import ReceiptModal from '../components/Receipt'
+import BarcodeScanner from '../components/BarcodeScanner'
 
 export default function Sale() {
   const [settings] = useSettings()
@@ -20,6 +21,7 @@ export default function Sale() {
   const [receiptId, setReceiptId] = useState(null)
   const [cartOpen, setCartOpen] = useState(false) // มือถือ: เปิดตะกร้าเต็มจอ
   const [toast, setToast] = useState('')
+  const [scanning, setScanning] = useState(false)
   const searchRef = useRef(null)
 
   const visible = useMemo(() => {
@@ -50,11 +52,21 @@ export default function Sale() {
   const setQty = (productId, qty) =>
     setCart((c) => (qty <= 0 ? c.filter((l) => l.productId !== productId) : c.map((l) => (l.productId === productId ? { ...l, qty } : l))))
 
+  const findByCode = (code) => products?.find((p) => p.barcode && p.barcode === code.trim())
+
+  // จากกล้อง: เพิ่มลงตะกร้าทันที
+  const onScan = (code) => {
+    const hit = findByCode(code)
+    if (!hit) return flash(`ไม่พบสินค้าบาร์โค้ด ${code}`)
+    if (!hit.active) return flash(`"${hit.name}" ถูกซ่อนจากหน้าขาย`)
+    add(hit)
+    flash(`+ ${hit.name}`)
+  }
+
   // เครื่องสแกนบาร์โค้ดแบบ USB จะพิมพ์รหัสแล้วกด Enter
   const onSearchKey = (e) => {
     if (e.key !== 'Enter') return
-    const code = query.trim()
-    const hit = products?.find((p) => p.barcode && p.barcode === code)
+    const hit = findByCode(query)
     if (hit) {
       add(hit)
       setQuery('')
@@ -79,14 +91,19 @@ export default function Sale() {
     <div className="flex h-full">
       <section className="flex min-w-0 flex-1 flex-col">
         <div className="space-y-2 border-b border-slate-200 bg-white p-3">
-          <input
-            ref={searchRef}
-            className="input"
-            placeholder="🔍 ค้นหาชื่อ หรือสแกนบาร์โค้ดแล้วกด Enter"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={onSearchKey}
-          />
+          <div className="flex gap-2">
+            <input
+              ref={searchRef}
+              className="input"
+              placeholder="🔍 ค้นหาชื่อ หรือสแกนบาร์โค้ดแล้วกด Enter"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={onSearchKey}
+            />
+            <button className="btn-ghost shrink-0 px-3" onClick={() => setScanning(true)} aria-label="สแกนด้วยกล้อง" title="สแกนด้วยกล้อง">
+              📷
+            </button>
+          </div>
           <div className="flex gap-2 overflow-x-auto pb-1">
             <Chip active={cat == null} onClick={() => setCat(null)}>
               ทั้งหมด
@@ -159,6 +176,7 @@ export default function Sale() {
           }
         />
       )}
+      {scanning && <BarcodeScanner continuous title="สแกนสินค้าลงตะกร้า" onDetected={onScan} onClose={() => setScanning(false)} />}
       {toast && (
         <div className="fixed left-1/2 top-4 z-[60] -translate-x-1/2 rounded-lg bg-slate-800 px-4 py-2 text-sm text-white shadow-lg">{toast}</div>
       )}

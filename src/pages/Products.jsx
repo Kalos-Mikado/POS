@@ -4,8 +4,13 @@ import { adjustStock, db } from '../db/db'
 import { baht, dateTime, toBahtInput, toSatang } from '../lib/format'
 import Modal from '../components/Modal'
 import ProductThumb, { shrinkImage } from '../components/ProductThumb'
+import BarcodeScanner from '../components/BarcodeScanner'
+import ImportProducts from '../components/ImportProducts'
+import { exportProducts } from '../lib/excel'
 
-const REASON = { sale: 'ขาย', void: 'ยกเลิกบิล', restock: 'รับของเข้า', adjust: 'ปรับยอด', initial: 'ยอดเริ่มต้น' }
+const REASON = {
+  sale: 'ขาย', void: 'ยกเลิกบิล', restock: 'รับของเข้า', adjust: 'ปรับยอด', initial: 'ยอดเริ่มต้น', import: 'นำเข้าจากไฟล์',
+}
 
 export default function Products() {
   const products = useLiveQuery(() => db.products.orderBy('name').toArray(), [])
@@ -15,6 +20,18 @@ export default function Products() {
   const [editing, setEditing] = useState(null) // product | {} สำหรับเพิ่มใหม่
   const [stockOf, setStockOf] = useState(null)
   const [catsOpen, setCatsOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
+
+  const doExport = async () => {
+    setExporting(true)
+    try {
+      await exportProducts()
+    } catch (e) {
+      alert(`ส่งออกไม่สำเร็จ: ${e.message}`)
+    }
+    setExporting(false)
+  }
 
   const catName = useMemo(() => Object.fromEntries((categories || []).map((c) => [c.id, c.name])), [categories])
   const lowCount = (products || []).filter((p) => p.active && p.stock <= (p.lowStock || 0)).length
@@ -29,6 +46,12 @@ export default function Products() {
     <div className="mx-auto max-w-5xl space-y-3 p-4 pb-8">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-xl font-semibold">สินค้าและสต็อก</h1>
+        <button className="btn-ghost" onClick={() => setImportOpen(true)}>
+          ⬆️ นำเข้า
+        </button>
+        <button className="btn-ghost" disabled={exporting} onClick={doExport}>
+          ⬇️ ส่งออก Excel
+        </button>
         <button className="btn-ghost" onClick={() => setCatsOpen(true)}>
           หมวดหมู่
         </button>
@@ -79,6 +102,7 @@ export default function Products() {
       {editing && <ProductForm product={editing} categories={categories || []} onClose={() => setEditing(null)} />}
       {stockOf && <StockModal productId={stockOf.id} onClose={() => setStockOf(null)} />}
       {catsOpen && <CategoryModal categories={categories || []} onClose={() => setCatsOpen(false)} />}
+      {importOpen && <ImportProducts onClose={() => setImportOpen(false)} />}
     </div>
   )
 }
@@ -97,6 +121,7 @@ function ProductForm({ product, categories, onClose }) {
     image: product.image,
   })
   const [error, setError] = useState('')
+  const [scanning, setScanning] = useState(false)
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value })
 
   const save = async (e) => {
@@ -196,8 +221,23 @@ function ProductForm({ product, categories, onClose }) {
           </Field>
         </div>
         <Field label="บาร์โค้ด">
-          <input className="input" value={f.barcode} onChange={set('barcode')} placeholder="สแกนหรือพิมพ์" />
+          <div className="flex gap-2">
+            <input className="input" value={f.barcode} onChange={set('barcode')} placeholder="สแกนหรือพิมพ์" />
+            <button type="button" className="btn-ghost shrink-0 px-3" onClick={() => setScanning(true)} aria-label="สแกนด้วยกล้อง">
+              📷
+            </button>
+          </div>
         </Field>
+        {scanning && (
+          <BarcodeScanner
+            title="สแกนบาร์โค้ดสินค้า"
+            onDetected={(code) => {
+              setF((prev) => ({ ...prev, barcode: code }))
+              setScanning(false)
+            }}
+            onClose={() => setScanning(false)}
+          />
+        )}
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={!!f.active} onChange={(e) => setF({ ...f, active: e.target.checked ? 1 : 0 })} />
           แสดงในหน้าขาย

@@ -22,7 +22,7 @@ export default function Modal({ title, onClose, children, wide = false }) {
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-3">
           <h2 className="text-lg font-semibold">{title}</h2>
           {onClose && (
-            <button className="rounded-full px-2 text-2xl leading-none text-slate-400 hover:text-slate-700" onClick={onClose} aria-label="ปิด">
+            <button type="button" className="rounded-full px-2 text-2xl leading-none text-slate-400 hover:text-slate-700" onClick={onClose} aria-label="ปิด">
               ×
             </button>
           )}
