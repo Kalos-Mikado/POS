@@ -11,8 +11,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
       manifest: {
-        name: 'POS ร้านเล็ก',
-        short_name: 'POS',
+        name: 'EasyPOS',
+        short_name: 'EasyPOS',
+        id: '/',
         description: 'ระบบขายหน้าร้านและสต็อก ใช้งานออฟไลน์ได้',
         lang: 'th',
         start_url: '/',

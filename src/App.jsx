@@ -34,6 +34,7 @@ export default function App() {
   return (
     <div className="flex h-full flex-col md:flex-row">
       <nav className="order-last flex shrink-0 border-t border-slate-200 bg-white md:order-first md:w-24 md:flex-col md:border-t-0 md:border-r md:py-3">
+        <div className="hidden px-2 pb-3 text-center text-sm font-bold text-emerald-700 md:block">EasyPOS</div>
         {NAV.map((n) => (
           <NavLink
             key={n.to}
