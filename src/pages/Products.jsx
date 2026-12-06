@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { Link } from 'react-router-dom'
 import { adjustStock, db } from '../db/db'
 import { baht, dateTime, toBahtInput, toSatang } from '../lib/format'
 import Modal from '../components/Modal'
@@ -10,6 +11,7 @@ import { exportProducts } from '../lib/excel'
 
 const REASON = {
   sale: 'ขาย', void: 'ยกเลิกบิล', restock: 'รับของเข้า', adjust: 'ปรับยอด', initial: 'ยอดเริ่มต้น', import: 'นำเข้าจากไฟล์',
+  purchase: 'ซื้อเข้า', 'purchase-void': 'ยกเลิกใบรับของ',
 }
 
 export default function Products() {
@@ -46,6 +48,9 @@ export default function Products() {
     <div className="mx-auto max-w-5xl space-y-3 p-4 pb-8">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="mr-auto text-xl font-semibold">สินค้าและสต็อก</h1>
+        <Link to="/purchases" className="btn-ghost">
+          📥 ซื้อเข้า
+        </Link>
         <button className="btn-ghost" onClick={() => setImportOpen(true)}>
           ⬆️ นำเข้า
         </button>
@@ -108,10 +113,12 @@ export default function Products() {
 }
 
 function ProductForm({ product, categories, onClose }) {
+  const suppliers = useLiveQuery(() => db.suppliers.orderBy('name').toArray(), [])
   const isNew = !product.id
   const [f, setF] = useState({
     name: product.name || '',
     categoryId: product.categoryId ?? '',
+    supplierId: product.supplierId ?? '',
     price: toBahtInput(product.price),
     cost: toBahtInput(product.cost),
     stock: isNew ? '' : String(product.stock),
@@ -130,6 +137,7 @@ function ProductForm({ product, categories, onClose }) {
     const data = {
       name: f.name.trim(),
       categoryId: f.categoryId === '' ? null : Number(f.categoryId),
+      supplierId: f.supplierId === '' ? null : Number(f.supplierId),
       price: toSatang(f.price),
       cost: toSatang(f.cost),
       lowStock: parseInt(f.lowStock) || 0,
@@ -196,6 +204,16 @@ function ProductForm({ product, categories, onClose }) {
             {categories.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="ซัพพลายเออร์หลัก">
+          <select className="input" value={f.supplierId} onChange={set('supplierId')}>
+            <option value="">— ไม่ระบุ —</option>
+            {suppliers?.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
               </option>
             ))}
           </select>

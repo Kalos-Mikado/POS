@@ -297,13 +297,14 @@ export async function exportSalesReport(from, to, label) {
 
   // ชีต 2: รายการบิล (รวมบิลที่ยกเลิก เพื่อให้ตรวจสอบย้อนหลังได้)
   const bills = [
-    ['เลขบิล', 'วันเวลา', 'สถานะ', 'ชำระด้วย', 'รวม', 'ส่วนลด', 'ยอดสุทธิ', 'VAT', 'รับเงิน', 'เงินทอน'].map(bold),
+    ['เลขบิล', 'วันเวลา', 'สถานะ', 'ชำระด้วย', 'รวม', 'ส่วนลด', 'ส่วนลดจากแต้ม', 'ยอดสุทธิ', 'VAT', 'รับเงิน', 'เงินทอน', 'พนักงาน', 'ลูกค้า', 'แต้มที่ใช้', 'แต้มที่ได้'].map(bold),
     ...orders.map((o) => [
       billNo(o.id),
       localDateTime(o.createdAt),
       o.status === 'void' ? 'ยกเลิก' : 'ชำระแล้ว',
       METHOD[o.method] || o.method,
-      money(o.subtotal), money(o.discount), money(o.total), money(o.vat), money(o.paid), money(o.change),
+      money(o.subtotal), money(o.discount), money(o.pointDiscount), money(o.total), money(o.vat), money(o.paid), money(o.change),
+      o.staffName || '', o.customerName || '', o.pointsRedeemed || 0, o.pointsEarned || 0,
     ]),
   ]
 
@@ -344,7 +345,7 @@ export async function exportSalesReport(from, to, label) {
   await writeXlsxFile(
     [
       { sheet: 'สรุปรายวัน', data: summary, columns: w(12, 10, 14, 12, 12, 14, 14, 14, 14), stickyRowsCount: 1 },
-      { sheet: 'รายการบิล', data: bills, columns: w(10, 17, 10, 11, 12, 10, 12, 10, 12, 10), stickyRowsCount: 1 },
+      { sheet: 'รายการบิล', data: bills, columns: w(10, 17, 10, 11, 12, 10, 13, 12, 10, 12, 10, 14, 18, 10, 10), stickyRowsCount: 1 },
       { sheet: 'รายละเอียดสินค้า', data: lines, columns: w(10, 17, 28, 8, 13, 12, 12, 10), stickyRowsCount: 1 },
       { sheet: 'สรุปตามสินค้า', data: products, columns: w(28, 12, 14, 14, 14), stickyRowsCount: 1 },
     ],

@@ -21,6 +21,8 @@ function ReceiptBody({ order, items, s }) {
         <span>บิล #{String(order.id).padStart(6, '0')}</span>
         <span>{dateTime(order.createdAt)}</span>
       </div>
+      {order.staffName && <div>พนักงาน: {order.staffName}</div>}
+      {order.customerName && <div>ลูกค้า: {order.customerName}</div>}
       {order.status === 'void' && <div className="text-center font-bold">*** ยกเลิกแล้ว ***</div>}
       <div className="my-1 border-t border-dashed border-black" />
       {items.map((it) => (
@@ -37,6 +39,7 @@ function ReceiptBody({ order, items, s }) {
       <div className="my-1 border-t border-dashed border-black" />
       <Row label="รวม" value={baht(order.subtotal)} />
       {order.discount > 0 && <Row label="ส่วนลด" value={`-${baht(order.discount)}`} />}
+      {order.pointDiscount > 0 && <Row label={`ใช้แต้ม ${order.pointsRedeemed}`} value={`-${baht(order.pointDiscount)}`} />}
       <Row label="ยอดสุทธิ" value={baht(order.total)} bold />
       {order.vat > 0 && (
         <>
@@ -46,6 +49,13 @@ function ReceiptBody({ order, items, s }) {
       )}
       <Row label={`รับ (${METHOD[order.method] || order.method})`} value={baht(order.paid)} />
       {order.change > 0 && <Row label="เงินทอน" value={baht(order.change)} />}
+      {order.customerId && (order.pointsEarned > 0 || order.pointsRedeemed > 0) && (
+        <>
+          <div className="my-1 border-t border-dashed border-black" />
+          {order.pointsEarned > 0 && <Row label="แต้มที่ได้รับ" value={`+${order.pointsEarned}`} />}
+          {order.pointsBalance != null && <Row label="แต้มคงเหลือ" value={order.pointsBalance} />}
+        </>
+      )}
       <div className="my-1 border-t border-dashed border-black" />
       {s.receiptFooter && <div className="text-center">{s.receiptFooter}</div>}
     </div>

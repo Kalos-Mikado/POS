@@ -14,6 +14,10 @@ export const DEFAULT_SETTINGS = {
   receiptFooter: 'ขอบคุณที่อุดหนุนค่ะ/ครับ',
   allowNegativeStock: false,
   lastBackupAt: null,
+  staffEnabled: false, // เปิดระบบพนักงาน + PIN
+  pointsEnabled: false, // เปิดระบบแต้มสะสม
+  pointsEarnPer: 2500, // ซื้อครบทุกกี่สตางค์ ได้ 1 แต้ม (2500 = 25 บาท)
+  pointsRedeemValue: 100, // 1 แต้ม มีค่ากี่สตางค์ (100 = 1 บาท)
 }
 
 let cache = read()

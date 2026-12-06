@@ -4,6 +4,7 @@ import { exportBackup, importBackup, requestPersistence } from '../lib/backup'
 import { isValidPromptPayId } from '../lib/promptpay'
 import { dateTime } from '../lib/format'
 import PromptPayQR from '../components/PromptPayQR'
+import StaffSettings from '../components/StaffSettings'
 
 export default function Settings() {
   const [s, update] = useSettings()
@@ -89,6 +90,42 @@ export default function Settings() {
           </div>
         )}
       </section>
+
+      <section className="card space-y-3 p-4">
+        <div className="flex items-center gap-2">
+          <h2 className="mr-auto font-semibold">แต้มสะสมสมาชิก</h2>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={s.pointsEnabled} onChange={(e) => update({ pointsEnabled: e.target.checked })} />
+            เปิดใช้งาน
+          </label>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="label">ซื้อครบทุก (บาท) ได้ 1 แต้ม</label>
+            <input
+              className="input"
+              inputMode="decimal"
+              value={s.pointsEarnPer / 100}
+              onChange={(e) => update({ pointsEarnPer: Math.max(0, Math.round((parseFloat(e.target.value) || 0) * 100)) })}
+            />
+          </div>
+          <div>
+            <label className="label">1 แต้ม ใช้เป็นส่วนลดได้ (บาท)</label>
+            <input
+              className="input"
+              inputMode="decimal"
+              value={s.pointsRedeemValue / 100}
+              onChange={(e) => update({ pointsRedeemValue: Math.max(0, Math.round((parseFloat(e.target.value) || 0) * 100)) })}
+            />
+          </div>
+        </div>
+        <p className="text-xs text-slate-500">
+          ตัวอย่าง: ซื้อ ฿100 ได้ {s.pointsEarnPer > 0 ? Math.floor(10000 / s.pointsEarnPer) : 0} แต้ม · สะสม 100 แต้ม ลดได้ ฿
+          {(s.pointsRedeemValue || 0)} · คิดแต้มจากยอดสุทธิหลังหักส่วนลด
+        </p>
+      </section>
+
+      <StaffSettings />
 
       <section className="card space-y-3 p-4">
         <h2 className="font-semibold">สำรองและกู้คืนข้อมูล</h2>

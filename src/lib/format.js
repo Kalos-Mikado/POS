@@ -34,3 +34,9 @@ export const fromDateInput = (s) => {
   const [y, m, d] = s.split('-').map(Number)
   return new Date(y, m - 1, d).getTime()
 }
+
+/** ตัวอักษรแรกสำหรับรูปวงกลม: ข้ามสระหน้า (เ แ โ ใ ไ) ไปใช้พยัญชนะ เช่น "เจ้าของ" -> "จ" */
+export const initial = (name) => {
+  const s = String(name || '').trim()
+  return (s.replace(/^[เแโใไ]+/, '') || s).slice(0, 1) || '?'
+}

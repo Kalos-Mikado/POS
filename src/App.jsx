@@ -1,15 +1,22 @@
-import { NavLink, Route, Routes } from 'react-router-dom'
+import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router-dom'
 import { useEffect, useState } from 'react'
 import Sale from './pages/Sale'
 import Products from './pages/Products'
 import Orders from './pages/Orders'
 import Reports from './pages/Reports'
 import Settings from './pages/Settings'
+import Customers from './pages/Customers'
+import Purchases from './pages/Purchases'
+import LockScreen from './components/LockScreen'
+import { setCurrentStaff, useStaff } from './hooks/useStaff'
 
 const NAV = [
   { to: '/', label: 'ขาย', icon: '🛒' },
   { to: '/products', label: 'สินค้า', icon: '📦' },
+  // จอมือถือมีที่จำกัด: เข้าหน้าซื้อเข้าจากปุ่มในหน้าสินค้าแทน
+  { to: '/purchases', label: 'ซื้อเข้า', icon: '📥', desktopOnly: true },
   { to: '/orders', label: 'บิล', icon: '🧾' },
+  { to: '/customers', label: 'ลูกค้า', icon: '👥' },
   { to: '/reports', label: 'สรุป', icon: '📊' },
   { to: '/settings', label: 'ตั้งค่า', icon: '⚙️' },
 ]
@@ -29,27 +36,42 @@ function useOnline() {
   return online
 }
 
+const itemClass = (isActive) =>
+  `flex flex-1 flex-col items-center gap-0.5 py-2 text-xs md:flex-none md:py-3 ${
+    isActive ? 'text-emerald-700 font-semibold' : 'text-slate-500'
+  }`
+
 export default function App() {
   const online = useOnline()
+  const staff = useStaff()
+  const { pathname } = useLocation()
+
+  if (staff.enabled && staff.loading) return null
+  if (staff.enabled && !staff.current) return <LockScreen />
+
+  const nav = NAV.filter((n) => staff.canVisit(n.to))
+
   return (
     <div className="flex h-full flex-col md:flex-row">
       <nav className="order-last flex shrink-0 border-t border-slate-200 bg-white md:order-first md:w-24 md:flex-col md:border-t-0 md:border-r md:py-3">
         <div className="hidden px-2 pb-3 text-center text-sm font-bold text-emerald-700 md:block">EasyPOS</div>
-        {NAV.map((n) => (
+        {nav.map((n) => (
           <NavLink
             key={n.to}
             to={n.to}
             end={n.to === '/'}
-            className={({ isActive }) =>
-              `flex flex-1 flex-col items-center gap-0.5 py-2 text-xs md:flex-none md:py-3 ${
-                isActive ? 'text-emerald-700 font-semibold' : 'text-slate-500'
-              }`
-            }
+            className={({ isActive }) => `${itemClass(isActive)} ${n.desktopOnly ? 'hidden md:flex' : ''}`}
           >
             <span className="text-xl">{n.icon}</span>
             {n.label}
           </NavLink>
         ))}
+        {staff.enabled && (
+          <button className={`${itemClass(false)} md:mt-auto`} onClick={() => setCurrentStaff(null)} title="ล็อกหน้าจอ / เปลี่ยนผู้ใช้">
+            <span className="text-xl">🔒</span>
+            <span className="max-w-16 truncate">{staff.current.name}</span>
+          </button>
+        )}
       </nav>
       <main className="relative min-h-0 flex-1 overflow-auto">
         {!online && (
@@ -57,13 +79,20 @@ export default function App() {
             ออฟไลน์อยู่ ใช้งานได้ตามปกติ ข้อมูลเก็บในเครื่องนี้
           </div>
         )}
-        <Routes>
-          <Route path="/" element={<Sale />} />
-          <Route path="/products" element={<Products />} />
-          <Route path="/orders" element={<Orders />} />
-          <Route path="/reports" element={<Reports />} />
-          <Route path="/settings" element={<Settings />} />
-        </Routes>
+        {!staff.canVisit(pathname) ? (
+          <Navigate to="/" replace />
+        ) : (
+          <Routes>
+            <Route path="/" element={<Sale />} />
+            <Route path="/products" element={<Products />} />
+            <Route path="/purchases" element={<Purchases />} />
+            <Route path="/orders" element={<Orders />} />
+            <Route path="/customers" element={<Customers />} />
+            <Route path="/reports" element={<Reports />} />
+            <Route path="/settings" element={<Settings />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        )}
       </main>
     </div>
   )

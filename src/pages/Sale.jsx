@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { checkout, db, StockError } from '../db/db'
+import { checkout, db, pointsFor, StockError } from '../db/db'
 import { baht, toSatang } from '../lib/format'
 import { useSettings } from '../hooks/useSettings'
 import { isValidPromptPayId } from '../lib/promptpay'
@@ -9,6 +9,9 @@ import Modal from '../components/Modal'
 import PromptPayQR from '../components/PromptPayQR'
 import ReceiptModal from '../components/Receipt'
 import BarcodeScanner from '../components/BarcodeScanner'
+import CustomerPicker from '../components/CustomerPicker'
+import { useStaff } from '../hooks/useStaff'
+import { dateTime } from '../lib/format'
 
 export default function Sale() {
   const [settings] = useSettings()
@@ -22,7 +25,13 @@ export default function Sale() {
   const [cartOpen, setCartOpen] = useState(false) // มือถือ: เปิดตะกร้าเต็มจอ
   const [toast, setToast] = useState('')
   const [scanning, setScanning] = useState(false)
+  const [customerId, setCustomerId] = useState(null)
+  const [picking, setPicking] = useState(false)
+  const [heldOpen, setHeldOpen] = useState(false)
   const searchRef = useRef(null)
+  const staff = useStaff()
+  const customer = useLiveQuery(() => (customerId ? db.customers.get(customerId) : null), [customerId])
+  const heldCount = useLiveQuery(() => db.heldBills.count(), []) || 0
 
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -76,15 +85,63 @@ export default function Sale() {
     }
   }
 
+  // พักบิล: เก็บตะกร้า (และลูกค้า) ไว้ แล้วเริ่มบิลใหม่
+  const hold = async (name) => {
+    if (!cart.length) return
+    await db.heldBills.add({
+      createdAt: Date.now(),
+      name: name?.trim() || '',
+      cart,
+      customerId: customer?.id ?? null,
+      customerName: customer?.name ?? null,
+      staffName: staff.current?.name ?? null,
+    })
+    setCart([])
+    setCustomerId(null)
+    setCartOpen(false)
+    flash('พักบิลแล้ว')
+  }
+
+  const resume = async (bill) => {
+    // ตะกร้าปัจจุบันไม่ว่าง: พักไว้ให้อัตโนมัติ ไม่ให้ของหาย
+    if (cart.length) await hold('พักอัตโนมัติ')
+    // ใช้ราคา/ชื่อล่าสุดของสินค้า และตัดสินค้าที่ถูกลบไปแล้วออก
+    const fresh = await db.products.bulkGet(bill.cart.map((l) => l.productId))
+    const next = bill.cart
+      .map((l, i) => (fresh[i] ? { ...l, name: fresh[i].name, price: fresh[i].price } : null))
+      .filter(Boolean)
+    await db.heldBills.delete(bill.id)
+    setCart(next)
+    setCustomerId(bill.customerId || null)
+    setHeldOpen(false)
+    if (next.length < bill.cart.length) flash('สินค้าบางรายการถูกลบไปแล้ว จึงไม่ได้ดึงกลับมา')
+  }
+
   const done = (orderId) => {
     setCart([])
+    setCustomerId(null)
     setPaying(false)
     setCartOpen(false)
     setReceiptId(orderId)
   }
 
   const cartPanel = (
-    <CartPanel cart={cart} subtotal={subtotal} setQty={setQty} onClear={() => setCart([])} onPay={() => setPaying(true)} />
+    <CartPanel
+      cart={cart}
+      subtotal={subtotal}
+      setQty={setQty}
+      onClear={() => {
+        setCart([])
+        setCustomerId(null)
+      }}
+      onPay={() => setPaying(true)}
+      customer={customer}
+      onPickCustomer={() => setPicking(true)}
+      onClearCustomer={() => setCustomerId(null)}
+      onHold={() => hold(prompt('ตั้งชื่อบิลที่พัก (เช่น ชื่อลูกค้า / โต๊ะ) เว้นว่างได้') ?? null)}
+      heldCount={heldCount}
+      onShowHeld={() => setHeldOpen(true)}
+    />
   )
 
   return (
@@ -153,6 +210,15 @@ export default function Sale() {
           <span className="text-lg font-bold">฿{baht(subtotal)}</span>
         </button>
       )}
+      {/* มือถือ: ตะกร้าว่างแต่มีบิลที่พัก */}
+      {count === 0 && heldCount > 0 && (
+        <button
+          className="fixed bottom-20 right-3 z-20 rounded-full bg-amber-500 px-4 py-2 text-sm text-white shadow-lg md:bottom-4 lg:hidden"
+          onClick={() => setHeldOpen(true)}
+        >
+          📋 บิลที่พัก ({heldCount})
+        </button>
+      )}
       {cartOpen && (
         <Modal title="ตะกร้า" onClose={() => setCartOpen(false)}>
           <div className="flex h-[65vh] flex-col">{cartPanel}</div>
@@ -160,7 +226,15 @@ export default function Sale() {
       )}
 
       {paying && (
-        <PayModal subtotal={subtotal} cart={cart} settings={settings} onClose={() => setPaying(false)} onDone={done} />
+        <PayModal
+          subtotal={subtotal}
+          cart={cart}
+          settings={settings}
+          staff={staff.current}
+          customer={customer}
+          onClose={() => setPaying(false)}
+          onDone={done}
+        />
       )}
       {receiptId && (
         <ReceiptModal
@@ -176,6 +250,16 @@ export default function Sale() {
           }
         />
       )}
+      {picking && (
+        <CustomerPicker
+          onPick={(c) => {
+            setCustomerId(c.id)
+            setPicking(false)
+          }}
+          onClose={() => setPicking(false)}
+        />
+      )}
+      {heldOpen && <HeldBills onResume={resume} onClose={() => setHeldOpen(false)} />}
       {scanning && <BarcodeScanner continuous title="สแกนสินค้าลงตะกร้า" onDetected={onScan} onClose={() => setScanning(false)} />}
       {toast && (
         <div className="fixed left-1/2 top-4 z-[60] -translate-x-1/2 rounded-lg bg-slate-800 px-4 py-2 text-sm text-white shadow-lg">{toast}</div>
@@ -191,14 +275,35 @@ const Chip = ({ active, ...props }) => (
   />
 )
 
-function CartPanel({ cart, subtotal, setQty, onClear, onPay }) {
+function CartPanel({ cart, subtotal, setQty, onClear, onPay, customer, onPickCustomer, onClearCustomer, onHold, heldCount, onShowHeld }) {
   return (
     <>
-      <div className="flex items-center justify-between px-4 py-3">
-        <h2 className="font-semibold">ตะกร้า</h2>
+      <div className="flex items-center gap-2 px-4 py-3">
+        <h2 className="mr-auto font-semibold">ตะกร้า</h2>
+        <button className="rounded-lg bg-amber-50 px-2 py-1 text-sm text-amber-700 disabled:opacity-40" onClick={onShowHeld} disabled={!heldCount}>
+          📋 บิลที่พัก ({heldCount})
+        </button>
         {cart.length > 0 && (
           <button className="text-sm text-rose-600" onClick={onClear}>
             ล้าง
+          </button>
+        )}
+      </div>
+      <div className="px-4 pb-2">
+        {customer ? (
+          <div className="flex items-center gap-2 rounded-lg bg-sky-50 px-3 py-2 text-sm">
+            <span>👤</span>
+            <span className="min-w-0 flex-1 truncate">
+              <b>{customer.name}</b> <span className="text-slate-500">{customer.phone}</span>
+            </span>
+            <span className="font-semibold text-amber-600">{customer.points} แต้ม</span>
+            <button className="text-slate-400 hover:text-slate-700" onClick={onClearCustomer} aria-label="นำลูกค้าออก">
+              ×
+            </button>
+          </div>
+        ) : (
+          <button className="w-full rounded-lg border border-dashed border-slate-300 px-3 py-2 text-sm text-slate-500 hover:bg-slate-50" onClick={onPickCustomer}>
+            👤 เลือกลูกค้า / สมาชิก
           </button>
         )}
       </div>
@@ -228,23 +333,71 @@ function CartPanel({ cart, subtotal, setQty, onClear, onPay }) {
           <span>รวม</span>
           <span className="font-bold">฿{baht(subtotal)}</span>
         </div>
-        <button className="btn-primary w-full py-3 text-lg" disabled={!cart.length} onClick={onPay}>
-          ชำระเงิน
-        </button>
+        <div className="flex gap-2">
+          <button className="btn-ghost py-3" disabled={!cart.length} onClick={onHold}>
+            ⏸ พักบิล
+          </button>
+          <button className="btn-primary flex-1 py-3 text-lg" disabled={!cart.length} onClick={onPay}>
+            ชำระเงิน
+          </button>
+        </div>
       </div>
     </>
   )
 }
 
-function PayModal({ subtotal, cart, settings, onClose, onDone }) {
+function HeldBills({ onResume, onClose }) {
+  const bills = useLiveQuery(() => db.heldBills.orderBy('createdAt').reverse().toArray(), [])
+  return (
+    <Modal title="บิลที่พักไว้" onClose={onClose}>
+      <ul className="divide-y divide-slate-100">
+        {bills?.map((b) => {
+          const total = b.cart.reduce((s, l) => s + l.price * l.qty, 0)
+          const count = b.cart.reduce((s, l) => s + l.qty, 0)
+          return (
+            <li key={b.id} className="flex items-center gap-2 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium">{b.name || b.customerName || `บิลพัก #${b.id}`}</div>
+                <div className="text-xs text-slate-500">
+                  {dateTime(b.createdAt)} · {count} ชิ้น{b.staffName ? ` · ${b.staffName}` : ''}
+                </div>
+                <div className="truncate text-xs text-slate-400">{b.cart.map((l) => `${l.name} x${l.qty}`).join(', ')}</div>
+              </div>
+              <div className="text-right font-semibold">฿{baht(total)}</div>
+              <button className="btn-primary px-3 py-1" onClick={() => onResume(b)}>
+                เรียกคืน
+              </button>
+              <button
+                className="px-1 text-slate-400 hover:text-rose-600"
+                aria-label="ลบบิลที่พัก"
+                onClick={async () => confirm('ลบบิลที่พักนี้?') && (await db.heldBills.delete(b.id))}
+              >
+                🗑
+              </button>
+            </li>
+          )
+        })}
+        {bills?.length === 0 && <li className="py-8 text-center text-slate-400">ไม่มีบิลที่พักไว้</li>}
+      </ul>
+    </Modal>
+  )
+}
+
+function PayModal({ subtotal, cart, settings, staff, customer, onClose, onDone }) {
   const [method, setMethod] = useState('cash')
   const [discountText, setDiscountText] = useState('')
   const [paidText, setPaidText] = useState('')
+  const [pointsText, setPointsText] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
   const discount = Math.min(toSatang(discountText), subtotal)
-  const total = subtotal - discount
+  const usePoints = settings.pointsEnabled && customer
+  const redeemValue = settings.pointsRedeemValue || 0
+  const maxPoints = usePoints && redeemValue > 0 ? Math.min(customer.points, Math.floor((subtotal - discount) / redeemValue)) : 0
+  const redeem = Math.max(0, Math.min(parseInt(pointsText) || 0, maxPoints))
+  const total = subtotal - discount - redeem * redeemValue
+  const earn = usePoints ? pointsFor(total, settings.pointsEarnPer) : 0
   const paid = method === 'cash' ? toSatang(paidText) : total
   const change = paid - total
   const ppReady = isValidPromptPayId(settings.promptPayId)
@@ -257,6 +410,8 @@ function PayModal({ subtotal, cart, settings, onClose, onDone }) {
     try {
       const id = await checkout({
         cart, discount, paid, method, vatRate: settings.vatRate, allowNegativeStock: settings.allowNegativeStock,
+        staff, customerId: customer?.id ?? null, pointsRedeem: redeem,
+        points: { enabled: settings.pointsEnabled, earnPer: settings.pointsEarnPer, redeemValue },
       })
       onDone(id)
     } catch (e) {
@@ -283,6 +438,32 @@ function PayModal({ subtotal, cart, settings, onClose, onDone }) {
           <label className="label">ส่วนลด (บาท)</label>
           <input className="input" inputMode="decimal" value={discountText} onChange={(e) => setDiscountText(e.target.value)} placeholder="0" />
         </div>
+
+        {usePoints && (
+          <div className="rounded-lg bg-amber-50 p-3 text-sm">
+            <div className="mb-2 flex justify-between">
+              <span>
+                👤 {customer.name} มี <b>{customer.points}</b> แต้ม
+              </span>
+              {earn > 0 && <span className="text-amber-700">บิลนี้ได้ +{earn} แต้ม</span>}
+            </div>
+            {maxPoints > 0 && (
+              <div className="flex items-center gap-2">
+                <input
+                  className="input py-1"
+                  inputMode="numeric"
+                  placeholder={`ใช้แต้ม (สูงสุด ${maxPoints})`}
+                  value={pointsText}
+                  onChange={(e) => setPointsText(e.target.value.replace(/\D/g, ''))}
+                />
+                <button className="btn-ghost shrink-0 px-3 py-1 text-sm" onClick={() => setPointsText(String(maxPoints))}>
+                  ใช้ทั้งหมด
+                </button>
+              </div>
+            )}
+            {redeem > 0 && <div className="mt-1 text-amber-700">ส่วนลดจากแต้ม −฿{baht(redeem * redeemValue)}</div>}
+          </div>
+        )}
 
         <div className="rounded-xl bg-slate-50 p-3 text-center">
           <div className="text-sm text-slate-500">ยอดที่ต้องชำระ</div>

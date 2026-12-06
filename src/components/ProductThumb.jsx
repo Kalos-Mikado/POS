@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { initial } from '../lib/format'
 
 /** แสดงรูปสินค้าที่เก็บเป็น Blob ใน IndexedDB (ถ้าไม่มีรูป แสดงตัวอักษรแรกแทน) */
 export default function ProductThumb({ product, className = 'h-16 w-16' }) {
@@ -14,7 +15,7 @@ export default function ProductThumb({ product, className = 'h-16 w-16' }) {
     <img src={url} alt="" className={`${className} rounded-lg object-cover`} />
   ) : (
     <div className={`${className} flex items-center justify-center rounded-lg bg-emerald-50 text-2xl font-bold text-emerald-700`}>
-      {product.name.slice(0, 1)}
+      {initial(product.name)}
     </div>
   )
 }

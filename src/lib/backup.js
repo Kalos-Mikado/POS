@@ -1,7 +1,5 @@
-import { db } from '../db/db'
+import { db, ALL_TABLES as TABLES } from '../db/db'
 import { getSettings, setSettings } from '../hooks/useSettings'
-
-const TABLES = ['categories', 'products', 'orders', 'orderItems', 'stockMovements']
 
 const blobToDataUrl = (blob) =>
   new Promise((res, rej) => {

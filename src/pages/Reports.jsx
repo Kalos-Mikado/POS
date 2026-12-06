@@ -47,7 +47,19 @@ export default function Reports() {
   const { orders, items } = data
 
   const sales = orders.reduce((s, o) => s + o.total, 0)
-  const discount = orders.reduce((s, o) => s + o.discount, 0)
+  const discount = orders.reduce((s, o) => s + o.discount + (o.pointDiscount || 0), 0)
+  const pointDiscount = orders.reduce((s, o) => s + (o.pointDiscount || 0), 0)
+  const memberSales = orders.filter((o) => o.customerId).reduce((s, o) => s + o.total, 0)
+  // ยอดขายแยกตามพนักงาน (บิลเก่าก่อนเปิดระบบพนักงาน = "ไม่ระบุ")
+  const byStaff = Object.values(
+    orders.reduce((m, o) => {
+      const k = o.staffName || 'ไม่ระบุ'
+      m[k] ??= { name: k, bills: 0, total: 0 }
+      m[k].bills++
+      m[k].total += o.total
+      return m
+    }, {}),
+  ).sort((a, b) => b.total - a.total)
   const cost = items.reduce((s, i) => s + (i.cost || 0) * i.qty, 0)
   const profit = sales - cost
   const byMethod = orders.reduce((m, o) => ({ ...m, [o.method]: (m[o.method] || 0) + o.total }), {})
@@ -96,7 +108,7 @@ export default function Reports() {
         <Stat label="ยอดขาย" value={`฿${baht(sales)}`} accent />
         <Stat label="กำไรขั้นต้น" value={`฿${baht(profit)}`} sub={sales ? `${((profit / sales) * 100).toFixed(1)}%` : ''} />
         <Stat label="จำนวนบิล" value={orders.length} sub={orders.length ? `เฉลี่ย ฿${baht(sales / orders.length)}` : ''} />
-        <Stat label="ส่วนลดรวม" value={`฿${baht(discount)}`} />
+        <Stat label="ส่วนลดรวม" value={`฿${baht(discount)}`} sub={pointDiscount ? `จากแต้ม ฿${baht(pointDiscount)}` : ''} />
       </div>
 
       <div className="card p-4">
@@ -151,7 +163,26 @@ export default function Reports() {
               </div>
             </div>
           ))}
+          {memberSales > 0 && (
+            <div className="mt-3 border-t border-slate-100 pt-2 text-sm text-slate-600">
+              ยอดจากสมาชิก ฿{baht(memberSales)} ({sales ? Math.round((memberSales / sales) * 100) : 0}%)
+            </div>
+          )}
         </div>
+        {byStaff.length > 1 || (byStaff[0] && byStaff[0].name !== 'ไม่ระบุ') ? (
+          <div className="card p-4">
+            <h2 className="mb-2 font-semibold">ยอดขายตามพนักงาน</h2>
+            <ul className="divide-y divide-slate-100 text-sm">
+              {byStaff.map((s) => (
+                <li key={s.name} className="flex gap-2 py-1.5">
+                  <span className="flex-1">{s.name}</span>
+                  <span className="text-slate-500">{s.bills} บิล</span>
+                  <span className="w-24 text-right font-medium">฿{baht(s.total)}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </div>
     </div>
   )

@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, voidOrder } from '../db/db'
 import { baht, dateTime, fromDateInput, startOfDay, toDateInput } from '../lib/format'
 import ReceiptModal from '../components/Receipt'
+import { useStaff } from '../hooks/useStaff'
 
 const DAY = 86400000
 
@@ -47,6 +48,8 @@ export default function Orders() {
               </div>
               <div className="text-xs text-slate-500">
                 {dateTime(o.createdAt)} · {o.method === 'cash' ? 'เงินสด' : 'พร้อมเพย์'}
+                {o.staffName && ` · ${o.staffName}`}
+                {o.customerName && ` · 👤 ${o.customerName}`}
               </div>
             </div>
             <div className={`font-semibold ${o.status === 'void' ? 'text-slate-400 line-through' : ''}`}>฿{baht(o.total)}</div>
@@ -67,13 +70,15 @@ export default function Orders() {
 }
 
 function VoidButton({ orderId }) {
+  const { isOwner, current } = useStaff()
   const order = useLiveQuery(() => db.orders.get(orderId), [orderId])
   if (!order || order.status === 'void') return null
+  if (!isOwner) return <span className="mr-auto self-center text-xs text-slate-400">ยกเลิกบิลได้เฉพาะเจ้าของ</span>
   return (
     <button
       className="btn-ghost mr-auto text-rose-600"
       onClick={async () => {
-        if (confirm('ยกเลิกบิลนี้? สินค้าจะถูกคืนเข้าสต็อก และไม่นับในยอดขาย')) await voidOrder(orderId)
+        if (confirm('ยกเลิกบิลนี้? สินค้าจะถูกคืนเข้าสต็อก แต้มลูกค้าจะถูกคืน และไม่นับในยอดขาย')) await voidOrder(orderId, current)
       }}
     >
       ยกเลิกบิล
